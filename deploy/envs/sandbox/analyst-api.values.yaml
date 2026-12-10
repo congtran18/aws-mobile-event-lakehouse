@@ -10,6 +10,7 @@ replicaCount: 1
 config:
   athenaWorkgroup: mel-sandbox-analytics
   athenaDatabase: mel_sandbox_lake
+  athenaCuratedDatabase: mel_sandbox_curated
   athenaTimeoutMs: 30000
 
 podDisruptionBudget:

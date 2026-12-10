@@ -17,6 +17,7 @@ autoscaling:
 config:
   athenaWorkgroup: mel-prod-analytics
   athenaDatabase: mel_prod_lake
+  athenaCuratedDatabase: mel_prod_curated
   athenaTimeoutMs: 30000
   # Quota math: maxReplicas (10) x maxConcurrency (2) = 20 queries at most from this service.
   # The Athena DML quota is per account and shared with ETL and console users. Confirm the value

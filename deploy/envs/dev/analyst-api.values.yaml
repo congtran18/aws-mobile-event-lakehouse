@@ -10,6 +10,7 @@ replicaCount: 2
 config:
   athenaWorkgroup: mel-dev-analytics
   athenaDatabase: mel_dev_lake
+  athenaCuratedDatabase: mel_dev_curated
   athenaTimeoutMs: 30000
 
 podDisruptionBudget:

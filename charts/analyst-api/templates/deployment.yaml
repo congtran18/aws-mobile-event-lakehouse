@@ -53,6 +53,8 @@ spec:
               value: {{ .Values.config.athenaWorkgroup | quote }}
             - name: ATHENA_DATABASE
               value: {{ .Values.config.athenaDatabase | quote }}
+            - name: ATHENA_CURATED_DATABASE
+              value: {{ .Values.config.athenaCuratedDatabase | quote }}
             - name: ATHENA_TIMEOUT_MS
               value: {{ .Values.config.athenaTimeoutMs | quote }}
             - name: ATHENA_MAX_CONCURRENCY

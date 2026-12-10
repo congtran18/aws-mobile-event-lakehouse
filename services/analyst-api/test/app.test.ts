@@ -12,6 +12,7 @@ import { QueryFailedError, QueryTimeoutError } from '../src/errors.js';
 import { METRICS } from '../src/queries.js';
 
 const DATABASE = 'mel_lake';
+const CURATED_DATABASE = 'mel_curated';
 const TOKEN = 'a'.repeat(40);
 const AUTH = { authorization: `Bearer ${TOKEN}` };
 
@@ -21,11 +22,61 @@ function fakeRunner(rows: Row[] = [{ day: '2026-12-01', active_users: '42' }]) {
 }
 
 function setup(runner = fakeRunner()) {
-  const app = buildApp({ runner, database: DATABASE, apiToken: TOKEN });
+  const app = buildApp({
+    runner,
+    database: DATABASE,
+    curatedDatabase: CURATED_DATABASE,
+    apiToken: TOKEN,
+  });
   return { app, runner };
 }
 
 const ok = '/v1/apps/bible_widget/metrics/daily_active_users?from=2026-11-01&to=2026-11-30';
+
+describe('cohort_retention (Gold)', () => {
+  const retention = '/v1/apps/bible_widget/metrics/cohort_retention?from=2026-11-01&to=2026-11-30';
+
+  it('reads the curated database and never the Bronze lake', async () => {
+    const { app, runner } = setup();
+
+    await app.inject({ method: 'GET', url: retention, headers: AUTH });
+
+    const sql = runner.run.mock.calls[0]?.[0].sql ?? '';
+    expect(sql).toContain(`${CURATED_DATABASE}.gold_user_retention`);
+    expect(sql).not.toContain(`${DATABASE}.`);
+  });
+
+  it('binds the window as strings and casts them to DATE in the SQL', async () => {
+    const { app, runner } = setup();
+
+    await app.inject({ method: 'GET', url: retention, headers: AUTH });
+
+    const call = runner.run.mock.calls[0]?.[0];
+    expect(call?.params).toEqual(['bible_widget', '2026-11-01', '2026-11-30']);
+    expect(call?.sql).toContain('CAST(? AS DATE)');
+  });
+
+  it('keeps the lake metrics on the lake database', async () => {
+    const { app, runner } = setup();
+
+    await app.inject({ method: 'GET', url: ok, headers: AUTH });
+
+    expect(runner.run.mock.calls[0]?.[0].sql).toContain(`${DATABASE}.events`);
+  });
+
+  it('returns counts as integers and leaves the retention rate to the client', async () => {
+    const runner = fakeRunner([
+      { cohort_day: '2026-11-01', day_number: '7', cohort_users: '120', retained_users: '18' },
+    ]);
+    const { app } = setup(runner);
+
+    const res = await app.inject({ method: 'GET', url: retention, headers: AUTH });
+
+    expect(res.json().rows).toEqual([
+      { cohort_day: '2026-11-01', day_number: 7, cohort_users: 120, retained_users: 18 },
+    ]);
+  });
+});
 
 describe('metrics route', () => {
   it('runs the catalog SQL and binds app and window as parameters', async () => {
@@ -393,7 +444,13 @@ describe('concurrency cap', () => {
           finish = resolve;
         }),
     );
-    const app = buildApp({ runner, database: DATABASE, apiToken: TOKEN, maxConcurrent: 1 });
+    const app = buildApp({
+      runner,
+      database: DATABASE,
+      curatedDatabase: CURATED_DATABASE,
+      apiToken: TOKEN,
+      maxConcurrent: 1,
+    });
 
     const first = app.inject({ method: 'GET', url: ok, headers: AUTH });
     await vi.waitFor(() => expect(runner.run).toHaveBeenCalledTimes(1));
@@ -413,7 +470,13 @@ describe('concurrency cap', () => {
   it('frees the slot when a query fails, so the next request is not stuck behind it', async () => {
     const runner = fakeRunner();
     runner.run.mockRejectedValueOnce(new QueryFailedError('athena query failed'));
-    const app = buildApp({ runner, database: DATABASE, apiToken: TOKEN, maxConcurrent: 1 });
+    const app = buildApp({
+      runner,
+      database: DATABASE,
+      curatedDatabase: CURATED_DATABASE,
+      apiToken: TOKEN,
+      maxConcurrent: 1,
+    });
 
     expect((await app.inject({ method: 'GET', url: ok, headers: AUTH })).statusCode).toBe(502);
     expect((await app.inject({ method: 'GET', url: ok, headers: AUTH })).statusCode).toBe(200);
@@ -421,7 +484,13 @@ describe('concurrency cap', () => {
 
   it('does not spend a slot on a request that fails validation', async () => {
     const runner = fakeRunner();
-    const app = buildApp({ runner, database: DATABASE, apiToken: TOKEN, maxConcurrent: 1 });
+    const app = buildApp({
+      runner,
+      database: DATABASE,
+      curatedDatabase: CURATED_DATABASE,
+      apiToken: TOKEN,
+      maxConcurrent: 1,
+    });
 
     const bad = '/v1/apps/bible_widget/metrics/daily_active_users?from=2026-13-01&to=2026-12-01';
     expect((await app.inject({ method: 'GET', url: bad, headers: AUTH })).statusCode).toBe(400);
