@@ -1,0 +1,26 @@
+name: mel_analytics
+version: "0.1.0"
+config-version: 2
+
+profile: mel_athena
+
+model-paths: ["models"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+vars:
+  # Reprocess the last 3 UTC days on each incremental run to absorb late mobile events.
+  lookback_days: 3
+
+models:
+  mel_analytics:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: incremental
+      +table_type: iceberg
+      +incremental_strategy: merge
+      +format: parquet
+      +write_compression: ZSTD
