@@ -1,0 +1,31 @@
+# Values for the dev environment. The chart defaults live in charts/analyst-api/values.yaml.
+image:
+  # Replace ACCOUNT_ID with the shared-services ECR account. The tag is set by the promotion PR, never by hand.
+  repository: ACCOUNT_ID.dkr.ecr.ap-southeast-1.amazonaws.com/mel/analyst-api
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+replicaCount: 2
+
+config:
+  athenaWorkgroup: mel-dev-analytics
+  athenaDatabase: mel_dev_lake
+  athenaTimeoutMs: 30000
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+topologySpread:
+  enabled: true
+  whenUnsatisfiable: ScheduleAnyway
+
+networkPolicy:
+  enabled: true
+  # The VPC CIDR of this environment. infra/test checks it against infra/lib/config.ts.
+  allowedCidrs:
+    - 10.30.0.0/16
+
+# Internal ALB is not wired yet: the AWS Load Balancer Controller is a planned platform add-on.
+ingress:
+  enabled: false

@@ -1,0 +1,29 @@
+{
+  "name": "@mel/analyst-api",
+  "version": "0.1.0",
+  "private": true,
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "description": "Internal read-only metrics API over the event lake. Runs on EKS, reached only from inside the VPC.",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/server.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@aws-sdk/client-athena": "^3.1187.0",
+    "fastify": "^5.12.8",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@mel/event-contract": "workspace:*",
+    "@types/node": "^22.20.7",
+    "aws-sdk-client-mock": "^4.1.0",
+    "tsx": "^4.23.15",
+    "vitest": "^3.2.7"
+  }
+}

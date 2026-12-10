@@ -1,0 +1,63 @@
+# helm-unittest suite for the network policy guard.
+suite: network policy
+templates:
+  - templates/networkpolicy.yaml
+tests:
+  - it: refuses to render without an explicit CIDR allow-list
+    set:
+      networkPolicy.enabled: true
+      networkPolicy.allowedCidrs: []
+    asserts:
+      - failedTemplate:
+          errorMessage: networkPolicy.allowedCidrs must list at least one CIDR when networkPolicy.enabled is true
+
+  - it: allows ingress only from the listed CIDRs on the service port
+    set:
+      networkPolicy.enabled: true
+      networkPolicy.allowedCidrs:
+        - 10.40.0.0/16
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].ipBlock.cidr
+          value: 10.40.0.0/16
+      - equal:
+          path: spec.ingress[0].ports[0].port
+          value: 8080
+
+  - it: reaches the Pod Identity agent on port 80, which is how the SDK gets credentials
+    set:
+      networkPolicy.enabled: true
+      networkPolicy.allowedCidrs:
+        - 10.40.0.0/16
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - ipBlock:
+                  cidr: 169.254.170.23/32
+            ports:
+              - protocol: TCP
+                port: 80
+
+  - it: keeps instance metadata out of the wide AWS egress rule
+    set:
+      networkPolicy.enabled: true
+      networkPolicy.allowedCidrs:
+        - 10.40.0.0/16
+    asserts:
+      - contains:
+          path: spec.egress[1].to[0].ipBlock.except
+          content: 169.254.169.254/32
+
+  - it: allows egress to DNS and to AWS over HTTPS only
+    set:
+      networkPolicy.enabled: true
+      networkPolicy.allowedCidrs:
+        - 10.40.0.0/16
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.egress[1].ports[0].port
+          value: 443

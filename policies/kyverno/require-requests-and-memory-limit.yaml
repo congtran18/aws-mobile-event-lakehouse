@@ -1,0 +1,48 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-requests-and-memory-limit
+  annotations:
+    policies.kyverno.io/title: Require CPU and memory requests and a memory limit
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      The scheduler places pods by requests. Without them, one noisy pod can
+      starve its neighbours. A memory limit stops a leak from taking the node
+      down. CPU limits are not required, because they cause throttling.
+spec:
+  background: true
+  rules:
+    - name: containers-have-requests-and-memory-limit
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - argocd
+                - kyverno
+      validate:
+        failureAction: Audit
+        message: "Containers need CPU and memory requests, and a memory limit."
+        # Init containers get the same rule. Ephemeral containers cannot declare resources, so they are not checked.
+        pattern:
+          spec:
+            containers:
+              - resources:
+                  requests:
+                    cpu: "?*"
+                    memory: "?*"
+                  limits:
+                    memory: "?*"
+            =(initContainers):
+              - resources:
+                  requests:
+                    cpu: "?*"
+                    memory: "?*"
+                  limits:
+                    memory: "?*"

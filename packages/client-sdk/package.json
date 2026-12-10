@@ -1,0 +1,21 @@
+{
+  "name": "@mel/client-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Reference client for the ingest API: validates events, queues them, and retries with backoff.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@mel/event-contract": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "vitest": "^3.2.7"
+  }
+}

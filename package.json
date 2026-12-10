@@ -1,0 +1,24 @@
+{
+  "name": "aws-mobile-event-lakehouse",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Event ingestion, S3 lakehouse, read-only analytics API, and GitOps deployment for mobile apps on AWS.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0",
+    "pnpm": ">=9"
+  },
+  "scripts": {
+    "build": "pnpm -r --workspace-concurrency=1 build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "lint": "biome check .",
+    "format": "biome check --write ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "typescript": "~5.9.3",
+    "@vitest/coverage-v8": "3.2.7"
+  },
+  "packageManager": "pnpm@12.5.1"
+}

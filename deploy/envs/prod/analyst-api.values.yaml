@@ -1,0 +1,43 @@
+# Values for the prod environment. The chart defaults live in charts/analyst-api/values.yaml.
+image:
+  # Replace ACCOUNT_ID with the shared-services ECR account. The tag is set by the promotion PR, never by hand.
+  repository: ACCOUNT_ID.dkr.ecr.ap-southeast-1.amazonaws.com/mel/analyst-api
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+replicaCount: 3
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 10
+  # CPU is a weak signal for this service: it waits on Athena, so CPU stays low while queries
+  # pile up. The 503 "busy" responses and the concurrency cap are the real overload guard.
+  targetCPUUtilizationPercentage: 70
+
+config:
+  athenaWorkgroup: mel-prod-analytics
+  athenaDatabase: mel_prod_lake
+  athenaTimeoutMs: 30000
+  # Quota math: maxReplicas (10) x maxConcurrency (2) = 20 queries at most from this service.
+  # The Athena DML quota is per account and shared with ETL and console users. Confirm the value
+  # in the ap-southeast-1 Service Quotas console before raising either number.
+  maxConcurrency: 2
+
+podDisruptionBudget:
+  # Two of three replicas must stay up during voluntary disruptions, so one node drain never leaves a single pod.
+  enabled: true
+  minAvailable: 2
+
+topologySpread:
+  enabled: true
+  whenUnsatisfiable: DoNotSchedule
+
+networkPolicy:
+  enabled: true
+  # The VPC CIDR of this environment. infra/test checks it against infra/lib/config.ts.
+  allowedCidrs:
+    - 10.40.0.0/16
+
+# Internal ALB is not wired yet: the AWS Load Balancer Controller is a planned platform add-on.
+ingress:
+  enabled: false

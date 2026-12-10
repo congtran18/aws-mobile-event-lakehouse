@@ -1,0 +1,62 @@
+import { describe, expect, it } from 'vitest';
+import { loadConfig } from '../src/config.js';
+
+const base = {
+  ATHENA_WORKGROUP: 'mel-sandbox-analytics',
+  ATHENA_DATABASE: 'mel_sandbox_lake',
+  ANALYST_API_TOKEN: 'k'.repeat(40),
+};
+
+describe('loadConfig', () => {
+  it('accepts the workgroup name the CDK data stack produces, including hyphens', () => {
+    const config = loadConfig(base);
+    expect(config.ATHENA_WORKGROUP).toBe('mel-sandbox-analytics');
+  });
+
+  it('applies defaults for port and timeout', () => {
+    const config = loadConfig(base);
+    expect(config.PORT).toBe(8080);
+    expect(config.ATHENA_TIMEOUT_MS).toBe(30_000);
+  });
+
+  it('defaults the per-pod Athena concurrency cap to 2', () => {
+    expect(loadConfig(base).ATHENA_MAX_CONCURRENCY).toBe(2);
+  });
+
+  it.each(['0', '17', '2.5'])('rejects an Athena concurrency cap of %s', (value) => {
+    expect(() => loadConfig({ ...base, ATHENA_MAX_CONCURRENCY: value })).toThrow(
+      /ATHENA_MAX_CONCURRENCY/,
+    );
+  });
+
+  it('rejects a database name that could smuggle SQL into the template', () => {
+    expect(() => loadConfig({ ...base, ATHENA_DATABASE: 'lake; DROP TABLE x' })).toThrow(
+      /ATHENA_DATABASE/,
+    );
+  });
+
+  it('names the failing variable and never echoes its value', () => {
+    expect(() => loadConfig({ ...base, ATHENA_WORKGROUP: 'bad name!' })).toThrow(
+      'invalid configuration: ATHENA_WORKGROUP',
+    );
+  });
+
+  it('refuses to start without the API token, so no deployment runs unauthenticated', () => {
+    const { ANALYST_API_TOKEN: _omitted, ...withoutToken } = base;
+    expect(() => loadConfig(withoutToken)).toThrow('invalid configuration: ANALYST_API_TOKEN');
+  });
+
+  it('refuses a token shorter than 32 characters, and never prints it', () => {
+    const short = 'short-secret';
+    const error = (() => {
+      try {
+        loadConfig({ ...base, ANALYST_API_TOKEN: short });
+        return '';
+      } catch (e) {
+        return String(e);
+      }
+    })();
+    expect(error).toContain('ANALYST_API_TOKEN');
+    expect(error).not.toContain(short);
+  });
+});

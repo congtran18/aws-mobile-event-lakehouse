@@ -1,0 +1,13 @@
+packages:
+  - "packages/*"
+  - "services/*"
+  - "infra"
+
+# esbuild ships a native binary through its postinstall step. CDK uses it to
+# bundle the ingest Lambda, so the build step must be allowed to run.
+allowBuilds:
+  esbuild: true
+
+minimumReleaseAgeExclude:
+  - "@aws-sdk/client-firehose@3.1187.0"
+  - "@aws-sdk/client-athena@3.1187.0"
