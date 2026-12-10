@@ -67,7 +67,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      # Pinned to Helm 3. With the latest Helm (4.x), installing helm-unittest v1.3.0 failed with
+      # "plugin source does not support verification" (CI run 48487596820). Move back to Helm 4 only
+      # after helm-unittest is checked on it.
       - uses: azure/setup-helm@v4
+        with:
+          version: v3.22.2
       - name: Install helm-unittest
         run: helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.3.0
       - name: Lint, unit test, and render
@@ -81,6 +86,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: azure/setup-helm@v4
+        with:
+          version: v3.22.2
       - name: Render and validate each environment
         run: |
           for env in sandbox dev prod; do

@@ -11,3 +11,8 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - "@aws-sdk/client-firehose@3.1187.0"
   - "@aws-sdk/client-athena@3.1187.0"
+
+# vitest 3.2.7 pulls tinypool 1.x, and advisory GHSA-5gmw-xhrv-c9v3 and GHSA-85c8-ppgw-ccpr
+# (critical) only have fixes in 2.1.2 and later. This forces every workspace onto the fixed line.
+overrides:
+  tinypool: ">=2.1.2"
