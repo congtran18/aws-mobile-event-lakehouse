@@ -111,3 +111,28 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the runtime image
         run: docker build -f services/analyst-api/Dockerfile -t analyst-api:ci .
+
+  jobs:
+    name: python jobs and dags (ruff, pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - name: Sync jobs dependencies
+        working-directory: jobs
+        run: uv sync --frozen --python 3.12
+      - name: Lint and format check (jobs and dags)
+        working-directory: jobs
+        run: |
+          uv run ruff check . ../dags
+          uv run ruff format --check . ../dags
+      - name: Compile Airflow DAGs
+        working-directory: jobs
+        run: uv run python -m py_compile ../dags/*.py
+      - name: Run unit tests
+        working-directory: jobs
+        run: uv run pytest -v
