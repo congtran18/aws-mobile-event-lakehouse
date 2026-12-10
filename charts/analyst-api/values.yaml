@@ -22,6 +22,8 @@ serviceAccount:
 config:
   athenaWorkgroup: ""
   athenaDatabase: ""
+  # Gold marts database (dbt). Curated metrics such as cohort_retention read from here.
+  athenaCuratedDatabase: ""
   athenaTimeoutMs: 30000
   # Athena queries one pod runs at once. Extra requests get 503 "busy". Total in flight is
   # pods x maxConcurrency, and that total must stay under the account's Athena DML quota.

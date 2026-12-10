@@ -4,10 +4,24 @@ import { loadConfig } from '../src/config.js';
 const base = {
   ATHENA_WORKGROUP: 'mel-sandbox-analytics',
   ATHENA_DATABASE: 'mel_sandbox_lake',
+  ATHENA_CURATED_DATABASE: 'mel_sandbox_curated',
   ANALYST_API_TOKEN: 'k'.repeat(40),
 };
 
 describe('loadConfig', () => {
+  it('requires the curated database, so the Gold metrics always have a target', () => {
+    const { ATHENA_CURATED_DATABASE: _omitted, ...withoutCurated } = base;
+    expect(() => loadConfig(withoutCurated)).toThrow(
+      'invalid configuration: ATHENA_CURATED_DATABASE',
+    );
+  });
+
+  it('rejects a curated database name that could smuggle SQL into the template', () => {
+    expect(() => loadConfig({ ...base, ATHENA_CURATED_DATABASE: 'curated; DROP TABLE x' })).toThrow(
+      /ATHENA_CURATED_DATABASE/,
+    );
+  });
+
   it('accepts the workgroup name the CDK data stack produces, including hyphens', () => {
     const config = loadConfig(base);
     expect(config.ATHENA_WORKGROUP).toBe('mel-sandbox-analytics');

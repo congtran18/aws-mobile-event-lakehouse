@@ -1,18 +1,20 @@
 import { LAKE_COLUMNS, LAKE_PARTITION_KEYS } from '@mel/event-contract';
 import { describe, expect, it } from 'vitest';
-import { isMetricId, METRICS } from '../src/queries.js';
+import { GOLD_RETENTION_COLUMNS, isMetricId, METRICS } from '../src/queries.js';
 
-const knownColumns = new Set<string>([
+const lakeColumns = new Set<string>([
   ...LAKE_COLUMNS.map((column) => column.name),
   ...LAKE_PARTITION_KEYS,
 ]);
+const goldColumns = new Set<string>(GOLD_RETENTION_COLUMNS);
 
 describe('metric catalog', () => {
   for (const metric of Object.values(METRICS)) {
     describe(metric.id, () => {
-      it('reads only columns that exist in the lake layout', () => {
+      it('reads only columns that exist in the table it reads', () => {
+        const known = metric.source === 'curated' ? goldColumns : lakeColumns;
         for (const column of metric.columns) {
-          expect(knownColumns.has(column), column).toBe(true);
+          expect(known.has(column), column).toBe(true);
         }
       });
 
@@ -26,7 +28,12 @@ describe('metric catalog', () => {
       it('always filters on the app and the date partition', () => {
         const sql = metric.sql('db');
         expect(sql).toContain('app_id = ?');
-        expect(sql).toContain('dt BETWEEN ? AND ?');
+        if (metric.source === 'curated') {
+          // DATE columns are compared to a cast of the string placeholder.
+          expect(sql).toContain('BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)');
+        } else {
+          expect(sql).toContain('dt BETWEEN ? AND ?');
+        }
       });
 
       it('ends with a LIMIT so the scan result is bounded', () => {
@@ -46,6 +53,7 @@ describe('isMetricId', () => {
   it('accepts catalog ids and rejects everything else', () => {
     expect(isMetricId('daily_active_users')).toBe(true);
     expect(isMetricId('event_counts')).toBe(true);
+    expect(isMetricId('cohort_retention')).toBe(true);
     expect(isMetricId('constructor')).toBe(false);
     expect(isMetricId('__proto__')).toBe(false);
     expect(isMetricId('drop table')).toBe(false);

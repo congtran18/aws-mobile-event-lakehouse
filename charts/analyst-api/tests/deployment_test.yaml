@@ -7,6 +7,7 @@ set:
   image.tag: 0.1.0
   config.athenaWorkgroup: mel-test-analytics
   config.athenaDatabase: mel_test_lake
+  config.athenaCuratedDatabase: mel_test_curated
 tests:
   - it: runs as non-root with a read-only root filesystem
     asserts:
@@ -53,6 +54,11 @@ tests:
           content:
             name: ATHENA_DATABASE
             value: mel_test_lake
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ATHENA_CURATED_DATABASE
+            value: mel_test_curated
 
   - it: reads the API token from a Secret reference, never from the values file
     asserts:

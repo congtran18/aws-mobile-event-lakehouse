@@ -31,7 +31,7 @@ const applicationFor = (stage: Stage) =>
 
 const valuesFor = (stage: Stage) =>
   parse(read(`deploy/envs/${stage}/analyst-api.values.yaml`)) as {
-    config: { athenaWorkgroup: string; athenaDatabase: string };
+    config: { athenaWorkgroup: string; athenaDatabase: string; athenaCuratedDatabase: string };
     networkPolicy: { allowedCidrs: string[] };
   };
 
@@ -43,6 +43,7 @@ describe.each(STAGES)('GitOps wiring for %s', (stage) => {
     // data-stack.ts: workgroup is `${prefix}-analytics`, database is `${prefix}_lake` with dashes turned to underscores.
     expect(values.config.athenaWorkgroup).toBe(`mel-${stage}-analytics`);
     expect(values.config.athenaDatabase).toBe(`mel_${stage}_lake`);
+    expect(values.config.athenaCuratedDatabase).toBe(`mel_${stage}_curated`);
   });
 
   it('allows ingress only from this environment VPC', () => {

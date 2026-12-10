@@ -12,7 +12,10 @@ const workGroupName = /^[A-Za-z0-9_.-]{1,128}$/;
 const ConfigSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   ATHENA_WORKGROUP: z.string().regex(workGroupName),
+  /** Bronze lake database for the lake metrics (near-real-time, not deduplicated). */
   ATHENA_DATABASE: z.string().regex(databaseName),
+  /** Gold database for curated metrics (dbt marts, built once a day). */
+  ATHENA_CURATED_DATABASE: z.string().regex(databaseName),
   /** Hard ceiling for one query. Athena keeps running after a client gives up, so we stop it ourselves. */
   ATHENA_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(30_000),
   /**

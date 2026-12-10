@@ -8,7 +8,10 @@ import { isMetricId, METRICS, type MetricDefinition } from './queries.js';
 
 export interface AppDeps {
   runner: QueryRunner;
+  /** Database for `lake` metrics. */
   database: string;
+  /** Database for `curated` metrics. */
+  curatedDatabase: string;
   /**
    * Shared secret that every metric request must present as `Authorization: Bearer <token>`.
    * Required, with no default, so a deployment cannot run without it.
@@ -205,9 +208,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     }
 
     const { metric, appId, from, to } = parsed.value;
+    const database = metric.source === 'curated' ? deps.curatedDatabase : deps.database;
     try {
       const rows = await deps.runner.run({
-        sql: metric.sql(deps.database),
+        sql: metric.sql(database),
         params: [appId, from, to],
       });
       return reply.code(200).send(toMetricResponse(parsed.value, rows));
