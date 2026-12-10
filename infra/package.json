@@ -1,0 +1,28 @@
+{
+  "name": "@mel/infra",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "AWS CDK app: network, data lake, ingest API, and EKS platform with GitOps bootstrap.",
+  "scripts": {
+    "synth": "cdk synth --quiet",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@mel/event-contract": "workspace:*",
+    "@aws-cdk/lambda-layer-kubectl-v36": "^2.0.1",
+    "aws-cdk-lib": "^2.278.0",
+    "cdk-nag": "^3.1.0",
+    "constructs": "^10.8.1"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.164",
+    "@types/node": "^22.20.7",
+    "aws-cdk": "^2.278.0",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "vitest": "^3.2.7",
+    "yaml": "^2.9.1"
+  }
+}
