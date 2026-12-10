@@ -1,0 +1,22 @@
+{
+  "name": "@mel/ingest",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Public HTTP ingest API: validates app events and forwards them to Firehose.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@aws-sdk/client-firehose": "^3.1187.0",
+    "@mel/event-contract": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.164",
+    "@types/node": "^22.20.7",
+    "aws-sdk-client-mock": "^4.1.0",
+    "vitest": "^3.2.7"
+  }
+}
