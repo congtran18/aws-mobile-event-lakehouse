@@ -7,3 +7,16 @@ coverage/
 .env
 .env.*
 !.env.example
+
+# Python (jobs/, dags/)
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# dbt (dbt/). profiles.yml holds connection settings and must stay local.
+dbt/target/
+dbt/dbt_packages/
+dbt/logs/
+dbt/profiles.yml
