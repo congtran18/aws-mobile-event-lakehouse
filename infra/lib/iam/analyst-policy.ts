@@ -6,7 +6,10 @@ export interface AnalystResourceRefs {
   readonly catalogArn: string;
   readonly databaseArn: string;
   readonly tablesArn: string;
+  readonly curatedDatabaseArn: string;
+  readonly curatedTablesArn: string;
   readonly lakeBucketArn: string;
+  readonly curatedBucketArn: string;
   readonly resultsBucketArn: string;
   readonly lakeKeyArn: string;
   readonly resultsKeyArn: string;
@@ -39,18 +42,34 @@ export function analystPolicyStatements(refs: AnalystResourceRefs): iam.PolicySt
         'glue:GetPartition',
         'glue:GetPartitions',
       ],
-      resources: [refs.catalogArn, refs.databaseArn, refs.tablesArn],
+      resources: [
+        refs.catalogArn,
+        refs.databaseArn,
+        refs.tablesArn,
+        refs.curatedDatabaseArn,
+        refs.curatedTablesArn,
+      ],
     }),
     new iam.PolicyStatement({
       sid: 'LakeReadEventsPrefixOnly',
       actions: ['s3:GetObject'],
-      resources: [`${refs.lakeBucketArn}/events/*`],
+      resources: [
+        `${refs.lakeBucketArn}/events/*`,
+        `${refs.curatedBucketArn}/iceberg/*`,
+        `${refs.curatedBucketArn}/gold/*`,
+      ],
     }),
     new iam.PolicyStatement({
       sid: 'LakeListEventsPrefixOnly',
       actions: ['s3:ListBucket'],
       resources: [refs.lakeBucketArn],
       conditions: { StringLike: { 's3:prefix': ['events/*'] } },
+    }),
+    new iam.PolicyStatement({
+      sid: 'CuratedListIcebergPrefixesOnly',
+      actions: ['s3:ListBucket'],
+      resources: [refs.curatedBucketArn],
+      conditions: { StringLike: { 's3:prefix': ['iceberg/*', 'gold/*'] } },
     }),
     new iam.PolicyStatement({
       sid: 'AthenaResultsReadWrite',

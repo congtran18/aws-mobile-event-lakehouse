@@ -4,6 +4,7 @@ import { getConfig, type Stage, type StageConfig } from './config.js';
 import { DataStack } from './stacks/data-stack.js';
 import { IngestStack } from './stacks/ingest-stack.js';
 import { NetworkStack } from './stacks/network-stack.js';
+import { PipelineStack } from './stacks/pipeline-stack.js';
 import { PlatformStack } from './stacks/platform-stack.js';
 
 export interface PlatformStacks {
@@ -11,6 +12,7 @@ export interface PlatformStacks {
   readonly data: DataStack;
   readonly ingest: IngestStack;
   readonly platform: PlatformStack;
+  readonly pipeline: PipelineStack;
 }
 
 /**
@@ -57,7 +59,16 @@ export function buildStacks(app: cdk.App, stage: Stage, config: StageConfig): Pl
     description: `EKS cluster and Argo CD bootstrap for ${stage}.`,
   });
 
-  return { network, data, ingest, platform };
+  const pipeline = new PipelineStack(app, `${prefix}-pipeline`, {
+    env,
+    prefix,
+    stage,
+    pipeline: config.pipeline,
+    data,
+    description: `Glue 5.0 Iceberg Silver ETL, maintenance, and Step Functions for ${stage}.`,
+  });
+
+  return { network, data, ingest, platform, pipeline };
 }
 
 /**

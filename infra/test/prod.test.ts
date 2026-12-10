@@ -17,6 +17,7 @@ describe('prod stage shape', () => {
   const data = Template.fromStack(stacks.data);
   const ingest = Template.fromStack(stacks.ingest);
   const platform = Template.fromStack(stacks.platform);
+  const pipeline = Template.fromStack(stacks.pipeline);
 
   it('runs one NAT gateway per availability zone', () => {
     network.resourceCountIs('AWS::EC2::NatGateway', 3);
@@ -58,5 +59,13 @@ describe('prod stage shape', () => {
     platform.hasResourceProperties('AWS::EKS::Nodegroup', {
       ScalingConfig: Match.objectLike({ MinSize: 3 }),
     });
+  });
+
+  it('allocates five Glue workers and retains the pipeline KMS key in prod', () => {
+    pipeline.hasResourceProperties('AWS::Glue::Job', {
+      Name: 'mel-prod-silver-etl',
+      NumberOfWorkers: 5,
+    });
+    pipeline.hasResource('AWS::KMS::Key', { DeletionPolicy: 'Retain' });
   });
 });

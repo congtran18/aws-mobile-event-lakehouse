@@ -7,7 +7,7 @@ describe('data stack (sandbox)', () => {
   const { templates } = synthesize('sandbox');
 
   it('blocks all public access on every bucket', () => {
-    templates.data.resourceCountIs('AWS::S3::Bucket', 3);
+    templates.data.resourceCountIs('AWS::S3::Bucket', 4);
     templates.data.resourcePropertiesCountIs(
       'AWS::S3::Bucket',
       {
@@ -18,7 +18,7 @@ describe('data stack (sandbox)', () => {
           RestrictPublicBuckets: true,
         },
       },
-      3,
+      4,
     );
   });
 
