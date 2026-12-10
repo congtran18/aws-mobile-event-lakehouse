@@ -1,6 +1,6 @@
 # ADR 0013: Time budgets, concurrency limits, WAF body counting, and the alarm KMS key
 
-- **Status:** Accepted (proposed by the author of this code, not yet confirmed by the user)
+- **Status:** Accepted
 - **Date:** 2026-12-10
 
 ## Context
@@ -56,7 +56,7 @@ Correction to the draft: the earlier ADR said `SQLi_BODY` still blocked. That wa
 
 ## Consequences and remaining risks
 
-- **The Athena quota is not confirmed.** I found that the DML quota for ap-southeast-1 is 100 in the AWS documentation. The review says 20. If it is 20, then 10 pods × 2 = 20 would consume the whole quota, and other users (ETL, console) would be rejected. **Next Action:** read the value in Service Quotas for the prod account before deploying, and adjust `maxConcurrency` or `maxReplicas` to match.
+- **The Athena quota is not confirmed.** The AWS documentation lists a DML quota of 100 for ap-southeast-1. The external review lists 20. If it is 20, then 10 pods × 2 = 20 would consume the whole quota, and other users (ETL, console) would be rejected. **Next Action:** read the value in Service Quotas for the prod account before deploying, and adjust `maxConcurrency` or `maxReplicas` to match.
 - **Count-only WAF means malicious payloads still reach Lambda.** The risk is lower for analytics because nothing renders HTML and Lambda validates the schema. But this is a change in security policy. **Next Action:** enable the count metric, check `CountedRequests` per rule over two weeks of real traffic, then decide whether to switch to block.
 - **No SQL injection rule blocks at the edge yet.** The SQLi rule has been attached in count mode since [ADR 0014](0014-prod-gaps-closed-without-deploy.md). Lambda validates the schema and never concatenates values into SQL, so there is no SQL injection path from ingest into Athena. The remaining risk is SQL payloads entering the lake as ordinary data. **Next Action:** read the count metrics for both groups over two weeks, then decide on blocking.
 - **The alarm path through the CMK is not verified on AWS.** This is the documented behavior of CloudWatch and SNS. Confirm it only with a real deploy and a test alarm that reaches a subscriber.

@@ -75,7 +75,7 @@ flowchart TD
 ```
 
 - **Sandbox and dev:** Applications sync automatically, with `prune` and `selfHeal` on.
-- **Prod:** `analyst-api`, Kyverno, and policies all sync manually. A reviewer checks the diff in the Argo CD UI before clicking sync.
+- **Prod:** `analyst-api`, Kyverno, and policies all sync manually. An operator checks the diff in the Argo CD UI before clicking sync.
 - **Root Application:** `automated` with `prune: false`. This means adding or editing an Application file applies automatically, but deleting the file does not delete the running Application. Only files matching `*.application.yaml` are read, so values files are not treated as manifests.
 - **Two AppProjects:** `platform` only has the `analytics` and `argocd` namespaces, with no cluster-scoped permissions. `cluster-addons` has `*/*` permissions and is only for Kyverno and policies. Details in [ADR 0010](adr/0010-gitops-appprojects-and-root-scope.md).
 - **Order:** Kyverno (wave 0) installs first and policies (wave 1) after, because Kyverno's CRDs must exist before ClusterPolicy can be applied. Kyverno sets `CreateNamespace=true` so it creates the `kyverno` namespace itself.

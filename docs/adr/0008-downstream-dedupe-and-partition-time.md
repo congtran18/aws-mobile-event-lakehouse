@@ -1,6 +1,6 @@
 # ADR 0008: Deduplicate at query time and partition by receive time
 
-- **Status:** Accepted. The user delegated the final call to the architecture reviewer (2026-12-09). Already applied in code.
+- **Status:** Accepted in the architecture review of 2026-12-09. Already applied in code.
 - **Date:** 2026-12-09
 
 ## Context

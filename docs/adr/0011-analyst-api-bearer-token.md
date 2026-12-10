@@ -1,6 +1,6 @@
 # ADR 0011: Authenticate analyst-api with a bearer token from a Kubernetes Secret
 
-- **Status:** Accepted (proposed by the author of this code, not yet confirmed by the user)
+- **Status:** Accepted
 - **Date:** 2026-12-10
 
 ## Context

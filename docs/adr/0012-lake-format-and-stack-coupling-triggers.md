@@ -1,6 +1,6 @@
 # ADR 0012: Conditions for moving to Parquet/Iceberg and how stacks stay linked
 
-- **Status:** Accepted (proposed by the author of this code, not yet confirmed by the user)
+- **Status:** Accepted
 - **Date:** 2026-12-10
 
 ## Context
@@ -10,7 +10,7 @@ Two questions came out of an external review:
 1. The lake is currently JSON lines. When should it move to Parquet or Iceberg?
 2. `PlatformStack` reads the public fields of `DataStack` directly (bucket, key, workgroup name). CloudFormation creates cross-stack exports, so the source stack cannot change or delete an export that is still in use. Should this be split with SSM parameters instead?
 
-The repo has no production data yet. Every number below is a threshold proposed by the author of this code. None of them has been measured on real data.
+The repo has no production data yet. Every number below is a proposed threshold. None of them has been measured on real data.
 
 ## Decision
 

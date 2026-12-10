@@ -8,7 +8,7 @@ Roll back with `git revert`, not by editing the cluster directly. Reasons:
 
 - Dev and sandbox have `selfHeal: true`. Any manual `kubectl` change gets overwritten by Argo CD back to the state in git.
 - Git always reflects what is running, so nobody is surprised on the next sync.
-- `argocd app rollback` moves the cluster back to a revision in history, but git still keeps the bad commit. With auto-sync enabled, this operation may be rejected or reverted. This behavior has not been verified in this session, so it is not the primary path.
+- `argocd app rollback` moves the cluster back to a revision in history, but git still keeps the bad commit. With auto-sync enabled, this operation may be rejected or reverted. This behavior has not been verified, so it is not the primary path.
 
 ## Prerequisites
 

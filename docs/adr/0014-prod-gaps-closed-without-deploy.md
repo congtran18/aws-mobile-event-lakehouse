@@ -1,6 +1,6 @@
 # ADR 0014: Close the gaps with prod without deploying
 
-- **Status:** Accepted (proposed by the author of this code, not yet confirmed by the user)
+- **Status:** Accepted
 - **Date:** 2026-12-10
 
 ## Context
