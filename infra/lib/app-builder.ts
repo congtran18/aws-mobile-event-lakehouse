@@ -65,7 +65,7 @@ export function buildStacks(app: cdk.App, stage: Stage, config: StageConfig): Pl
     stage,
     pipeline: config.pipeline,
     data,
-    description: `Glue 5.0 Iceberg Silver ETL, maintenance, and Step Functions for ${stage}.`,
+    description: `Glue 5.0 Iceberg Silver ETL and maintenance jobs for ${stage}. Airflow schedules them.`,
   });
 
   return { network, data, ingest, platform, pipeline };
