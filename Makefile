@@ -21,7 +21,6 @@ synth: ## Synthesize CloudFormation templates and run cdk-nag (no AWS calls)
 	pnpm --filter @mel/infra synth
 
 helm-lint: ## Lint, unit-test, and render the chart against every environment's real values (needs helm)
-	helm lint charts/analyst-api
 	helm unittest charts/analyst-api
 	for env in sandbox dev prod; do \
 		helm lint charts/analyst-api -f deploy/envs/$$env/analyst-api.values.yaml || exit 1; \
