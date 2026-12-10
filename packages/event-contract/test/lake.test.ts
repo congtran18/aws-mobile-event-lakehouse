@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { AppEventSchema } from '../src/event.js';
+import { AppEventSchema, SCHEMA_VERSION } from '../src/event.js';
 import { LAKE_COLUMNS, LAKE_PARTITION_KEYS } from '../src/lake.js';
 
 /**
@@ -30,5 +32,30 @@ describe('lake column layout', () => {
   it('maps the properties field to a string map so nested values survive the SerDe', () => {
     const properties = LAKE_COLUMNS.find((column) => column.name === 'properties');
     expect(properties?.type).toBe('map<string,string>');
+  });
+
+  it('keeps lake-schema.json synchronized with the TypeScript contract for Python jobs', () => {
+    const raw = readFileSync(
+      fileURLToPath(new URL('../lake-schema.json', import.meta.url)),
+      'utf8',
+    );
+    const jsonSchema = JSON.parse(raw) as {
+      schemaVersion: number;
+      partitionKeys: string[];
+      requiredFields: string[];
+      columns: { name: string; type: string }[];
+      bronzeJsonColumns: { name: string; type: string }[];
+    };
+
+    expect(jsonSchema.schemaVersion).toBe(SCHEMA_VERSION);
+    expect(jsonSchema.partitionKeys).toEqual([...LAKE_PARTITION_KEYS]);
+    expect(jsonSchema.columns).toEqual(LAKE_COLUMNS.map((c) => ({ name: c.name, type: c.type })));
+    expect(jsonSchema.bronzeJsonColumns.filter((c) => c.name !== 'app_id')).toEqual(
+      jsonSchema.columns,
+    );
+    expect(jsonSchema.bronzeJsonColumns.some((c) => c.name === 'app_id')).toBe(true);
+    for (const field of jsonSchema.requiredFields) {
+      expect(jsonSchema.bronzeJsonColumns.some((c) => c.name === field)).toBe(true);
+    }
   });
 });
