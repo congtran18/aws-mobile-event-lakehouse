@@ -2,6 +2,12 @@
 suite: network policy
 templates:
   - templates/networkpolicy.yaml
+# The chart's defaults are empty on purpose, and the schema rejects them. Every suite supplies the same test values.
+set:
+  image.repository: 111111111111.dkr.ecr.ap-southeast-1.amazonaws.com/mel/analyst-api
+  image.tag: 0.1.0
+  config.athenaWorkgroup: mel-test-analytics
+  config.athenaDatabase: mel_test_lake
 tests:
   - it: refuses to render without an explicit CIDR allow-list
     set:
