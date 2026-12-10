@@ -128,7 +128,7 @@ Verified on 2026-12-10. Unless marked "on CI", results come from a local run on 
 
 | Item | Result | How it was checked | Next action |
 |---|---|---|---|
-| Lint (Biome, 94 files) | Pass | `pnpm lint` | None |
+| Lint (Biome, 90 files) | Pass | `pnpm lint`. The local `jobs/.venv` is excluded in `biome.json`. | None |
 | Strict typecheck | Pass, 0 errors | `pnpm typecheck` | None |
 | Unit and infra tests | Pass: 361 tests | `make check` (`pnpm test`) on Node 22.23.5: event-contract 32, client-sdk 39, ingest 61, analyst-api 106, infra 123 | None |
 | Python jobs (`jobs/`) | Pass: 39 tests, ruff clean | `make jobs-check` (ruff check and format, py_compile on the DAGs, pytest). Runs in CI as the `jobs` job in `ci.yml`. Not part of `make check`. | Run the Glue job on dev (see gap 19) |

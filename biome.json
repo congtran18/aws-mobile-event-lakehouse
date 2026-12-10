@@ -13,6 +13,7 @@
       "**/*.mjs",
       "**/*.json",
       "!**/node_modules",
+      "!**/.venv",
       "!**/dist",
       "!**/cdk.out",
       "!**/coverage",
