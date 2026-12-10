@@ -103,7 +103,7 @@ Repo là private, nên `git clone` cần tài khoản có quyền đọc.
 
 ## Trạng thái kiểm chứng
 
-Kiểm chứng ngày 2026-12-10, Node 22.23.5, chạy local:
+Kiểm chứng ngày 2026-12-10. Trừ khi ghi rõ "trên CI", kết quả chạy local với Node 22.23.5. Lần chạy CI xanh gần nhất: [run 48488383077](https://github.com/congtran18/aws-mobile-event-lakehouse/actions/runs/48488383077).
 
 | Hạng mục | Kết quả | Cách kiểm | Việc tiếp theo |
 |---|---|---|---|
@@ -118,12 +118,13 @@ Kiểm chứng ngày 2026-12-10, Node 22.23.5, chạy local:
 | cdk-nag gate | Đạt, không còn annotation cảnh báo cross-stack | Sau khi khai báo `defaultCrossStackReferences: strong` trong `cdk.json` | Không có |
 | Lớp dependency của Dockerfile | Đạt (mô phỏng) | Copy đúng layout manifest của Dockerfile, `pnpm install --frozen-lockfile` exit 0 | Chạy `docker build` khi có Docker daemon |
 | Smoke test analyst-api đã build | Đạt (chạy trước khi format và đổi kiểu `ShutdownTarget`) | Health, readiness, lỗi tham số, SIGTERM | Chạy lại sau thay đổi tiếp theo |
-| `helm lint`, `helm unittest`, `helm template` | **Chưa chạy** | Helm chưa cài. Hệ thống từ chối tải binary trong phiên này (hai lần). Test mới: token lấy từ Secret, grace period 60 s. | Cài helm rồi chạy `make helm-lint`. Trong môi trường này không có cách khác. |
+| `helm lint`, `helm unittest`, `helm template` (theo từng môi trường) | Đạt trên CI, chưa chạy trên máy này | Job `helm lint, unit tests, render per environment`, run [48488383077](https://github.com/congtran18/aws-mobile-event-lakehouse/actions/runs/48488383077). Helm 3.22.2 được ghim, vì Helm 4 không cài được helm-unittest v1.3.0. Máy local không có helm và không tải được binary trong phiên này. Test mới: token lấy từ Secret, grace period 60 s. | Không có. Chạy `make helm-lint` trên máy có helm để kiểm chứng lại. |
 | Policy Kyverno (`kyverno apply`) | **Chưa chạy** | Kyverno CLI chưa có, tải bị từ chối cùng lý do. | Test tĩnh `infra/test/policies.test.ts` kiểm cấu trúc anchor. Hành vi runtime chưa kiểm chứng. |
 | Lambda runtime `NODEJS_26_X` | Đạt theo thông báo GA của AWS (tháng 11/2026). Enum có trong CDK 2.278.0. | Tìm kiếm trên tài liệu và blog AWS. Trang runtime tổng quát còn ghi "public preview", nên đây là nguồn mâu thuẫn. Ưu tiên thông báo GA. | Mở console Lambda hoặc trang runtime khi có tài khoản để xác nhận |
-| Cài helm-unittest trong CI | Đã ghim `v1.3.0` | Helm installer nhánh main nhận `--version` làm git ref. Chưa chạy trên CI thật. | Xem log job helm trong CI |
-| `kubeconform` trên manifest đã render | **Chưa chạy** | Phụ thuộc helm. CI đặt `-kubernetes-version 1.34.12` vì repo `kubernetes-json-schema` chưa có schema 1.36 (kiểm tra 2026-12-10). Phiên bản kubeconform `v0.8.0` là bản mới nhất. | Chạy qua CI job `manifests` |
-| `docker build` image analyst-api | **Chưa chạy** | Docker daemon không chạy | Chạy khi có Docker |
+| Cài helm-unittest trong CI | Đạt trên CI | Đã ghim `v1.3.0`, chạy với Helm 3.22.2. Run 48488383077 cài thành công. Run đầu tiên thất bại vì Helm 4 từ chối plugin (xem commit `dcc3d9e` và `32a3991`). | Không có |
+| `kubeconform` trên manifest đã render | Đạt trên CI | Job `validate rendered manifests against Kubernetes schemas`, run 48488383077. CI đặt `-kubernetes-version 1.34.12` vì repo `kubernetes-json-schema` chưa có schema 1.36 (kiểm tra 2026-12-10). Phiên bản kubeconform `v0.8.0` là bản mới nhất. | Không có |
+| `docker build` image analyst-api | Đạt trên CI, không push | Job `build analyst-api image (no push)`, run 48488383077. Chưa chạy trên máy này, vì Docker daemon không chạy ở đó. | Không có |
+| Dependency audit | Đạt trên CI | `pnpm audit --audit-level high` đã fail do hai advisory critical của `tinypool` (qua vitest). Đã ghim `tinypool >=2.1.2` trong `pnpm-workspace.yaml`. Local và CI đều sạch high/critical. Còn 7 advisory moderate, chỉ báo cáo, không gate. | Xem xét 7 moderate khi có thời gian |
 | Deploy AWS, Athena đọc JSON `map<string,string>`, Firehose dynamic partitioning, `RecordDeAggregation` và `AppendDelimiterToRecord` trên stream thật (đã đối chiếu tài liệu AWS, chưa chạy), SNS alarm có người nhận thật, CloudWatch publish vào topic mã hóa bằng CMK, quota Athena DML của account prod (review ghi 20, tài liệu AWS tôi tra được ghi 100), `ANALYST_API_TOKEN` từ Secret trong cluster, reserved concurrency có đủ 100 execution không dành riêng, `PutRecordBatch` trên Firehose thật, Pod Identity trong cluster thật (kể cả khi `automountServiceAccountToken: false`: tài liệu AWS không nói rõ token projected của Pod Identity có bị ảnh hưởng không), Pod Identity agent khi egress bị NetworkPolicy chặn, Argo CD áp dụng AppProject | **Chưa kiểm chứng** | Không deploy theo yêu cầu | Chỉ làm khi có quyết định deploy |
 
 ## Gap còn lại
