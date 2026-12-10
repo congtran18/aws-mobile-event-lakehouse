@@ -1,22 +1,22 @@
-# Runbook: analyst-api trả 503 busy, 502 hoặc 504
+# Runbook: analyst-api returns 503 busy, 502, or 504
 
-> **Trạng thái:** Quy trình dự kiến. Chưa chạy trên cluster, vì repo không được deploy. Các lệnh `kubectl` và tên metric cần kiểm chứng trên cluster thật trước khi dùng.
+> **Status:** Expected procedure. Not yet run on a cluster, because the repo has not been deployed. The `kubectl` commands and metric names must be verified on a real cluster before use.
 
-## Hiểu trước: mỗi status nghĩa là gì
+## Background: what each status means
 
-| Status | Nguồn | Ý nghĩa | Việc cần làm |
+| Status | Source | Meaning | Action |
 |---|---|---|---|
-| 503 `busy`, `retry-after: 1` | `ConcurrencyLimit` trong pod | Pod đã chạy đủ `ATHENA_MAX_CONCURRENCY` query. Request bị từ chối ngay, không vào Athena | Xem tần suất. Nếu kéo dài, tăng replica hoặc concurrency (xem bước 3) |
-| 504 `query_timeout` | `AthenaQueryRunner` | Query chạy quá `ATHENA_TIMEOUT_MS` (30 s). Runner đã gọi `StopQueryExecution` | Xem query đó có chậm vì dữ liệu lớn hay vì Athena |
-| 502 `query_failed` | `AthenaQueryRunner` | Athena báo `FAILED` hoặc `CANCELLED`, hoặc một API call bị lỗi hay bị abort sau 5 s | Đọc log để biết state hoặc tên lỗi SDK. Log không chứa SQL |
+| 503 `busy`, `retry-after: 1` | `ConcurrencyLimit` in the pod | The pod is already running `ATHENA_MAX_CONCURRENCY` queries. The request is rejected right away and never reaches Athena | Check how often it happens. If it persists, increase replicas or concurrency (see step 3) |
+| 504 `query_timeout` | `AthenaQueryRunner` | The query ran longer than `ATHENA_TIMEOUT_MS` (30 s). The runner has already called `StopQueryExecution` | Check whether the query is slow because of large data or because of Athena |
+| 502 `query_failed` | `AthenaQueryRunner` | Athena reports `FAILED` or `CANCELLED`, or an API call failed or was aborted after 5 s | Read the logs for the state or SDK error name. Logs do not contain the SQL |
 
-Trong log có dòng `athena query may still run after its timeout` nghĩa là `StopQueryExecution` đã lỗi. Query có thể vẫn đang chạy và quét dữ liệu. Đây là trường hợp cần xử lý ngay.
+A log line `athena query may still run after its timeout` means `StopQueryExecution` failed. The query may still be running and scanning data. Handle this case right away.
 
-## 1. Xác định có phải quá tải không
+## 1. Confirm whether this is overload
 
-Nhánh 503 `busy` không ghi log riêng, để tránh một dòng log cho mỗi request bị từ chối khi đang quá tải. Đếm bằng access log của Fastify (trường `res.statusCode` bằng 503), hoặc bằng metric của load balancer khi đã có. Một vài lần rải rác là bình thường, vì mỗi query mất vài giây và có thể trùng nhau. Tỷ lệ cao kéo dài là quá tải thật.
+The 503 `busy` branch does not write its own log line, so an overloaded service does not log one line per rejected request. Count them from the Fastify access log (`res.statusCode` equal to 503), or from the load balancer metric once it is available. A few scattered occurrences are normal, because each query takes a few seconds and queries can overlap. A high rate that persists is real overload.
 
-Kiểm tra số pod và giới hạn hiện tại:
+Check the current pod count and limits:
 
 ```bash
 kubectl -n analytics get deploy analyst-api
@@ -24,29 +24,29 @@ kubectl -n analytics get hpa analyst-api
 kubectl -n analytics get deploy analyst-api -o jsonpath='{.spec.template.spec.containers[0].env}'
 ```
 
-## 2. Kiểm tra quota Athena trước khi tăng bất cứ thứ gì
+## 2. Check the Athena quota before increasing anything
 
-Tổng query đồng thời từ service là `số pod × ATHENA_MAX_CONCURRENCY`. Quota DML của account dùng chung với ETL và người dùng console. Nếu quota đã chạm trần, tăng pod chỉ làm tăng số `FAILED`, không giúp gì.
+Total concurrent queries from the service equals `number of pods × ATHENA_MAX_CONCURRENCY`. The account's DML quota is shared with ETL and console users. If the quota is already at its limit, adding pods only increases the number of `FAILED` queries and does nothing else.
 
-Xem quota trong Service Quotas của ap-southeast-1 (mục Athena, DML query). Đối chiếu với con số trong [ADR 0013](../adr/0013-time-budgets-concurrency-waf-and-alarm-key.md).
+Check the quota in Service Quotas for ap-southeast-1 (Athena section, DML queries). Compare it with the figure in [ADR 0013](../adr/0013-time-budgets-concurrency-waf-and-alarm-key.md).
 
-## 3. Điều chỉnh có kiểm soát
+## 3. Make controlled changes
 
-Chỉ thay đổi trong `deploy/envs/<stage>/analyst-api.values.yaml`, rồi để Argo CD áp dụng qua PR. Không sửa trực tiếp trên cluster.
+Change only `deploy/envs/<stage>/analyst-api.values.yaml`, then let Argo CD apply it through a PR. Do not edit the cluster directly.
 
-- Tăng `config.maxConcurrency` nếu quota còn đủ chỗ và Athena không báo `FAILED` do thiếu tài nguyên.
-- Tăng `autoscaling.maxReplicas` chỉ sau khi đã tính `maxReplicas × maxConcurrency` không vượt quota.
-- Không tăng cả hai cùng lúc, để biết thay đổi nào có tác dụng.
+- Raise `config.maxConcurrency` if the quota still has room and Athena does not report `FAILED` because of missing resources.
+- Raise `autoscaling.maxReplicas` only after confirming that `maxReplicas × maxConcurrency` stays within the quota.
+- Do not raise both at the same time, so you can tell which change had an effect.
 
-## 4. Khi có dòng "may still run after its timeout"
+## 4. When you see "may still run after its timeout"
 
-1. Lấy query id từ log (trường `queryExecutionId`).
-2. Trong console Athena, mở lịch sử query và kiểm tra trạng thái của query đó.
-3. Nếu còn `RUNNING`, dừng bằng console hoặc `aws athena stop-query-execution --query-execution-id <id>`.
-4. Ghi lại số lần xảy ra. Nếu lặp lại, nguyên nhân thường là Athena control plane chậm, và cần xem xét kết hợp với ngân sách 5 s của từng call.
+1. Get the query ID from the log (the `queryExecutionId` field).
+2. In the Athena console, open the query history and check that query's status.
+3. If it is still `RUNNING`, stop it in the console or with `aws athena stop-query-execution --query-execution-id <id>`.
+4. Record how many times this happened. If it repeats, the cause is usually a slow Athena control plane, and it should be reviewed together with the 5 s budget for each call.
 
-## Sau khi xử lý
+## After handling
 
-- Ghi nguyên nhân và con số 503, 502, 504 trong khoảng thời gian đó vào ticket.
-- Nếu nguyên nhân là quota, cập nhật [README](../../README.md) mục quota Athena đã được xác nhận hay chưa.
-- Nếu là lần đầu xảy ra, kiểm tra có cần thêm metric tùy chỉnh cho số 503 `busy` không ([ADR 0013](../adr/0013-time-budgets-concurrency-waf-and-alarm-key.md) đã ghi đây là việc cần làm).
+- Record the cause and the counts of 503, 502, and 504 for that period in the ticket.
+- If the cause was quota, update the [README](../../README.md) to say whether the Athena quota has been confirmed.
+- If this is the first occurrence, check whether a custom metric for 503 `busy` is needed ([ADR 0013](../adr/0013-time-budgets-concurrency-waf-and-alarm-key.md) already lists this as a to-do).

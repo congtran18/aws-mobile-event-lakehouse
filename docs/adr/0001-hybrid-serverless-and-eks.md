@@ -1,27 +1,27 @@
-# ADR 0001: Kiến trúc lai, serverless cho ingest, EKS cho query API
+# ADR 0001: Hybrid architecture, serverless for ingest, EKS for the query API
 
-- **Trạng thái:** Accepted (mặc định, chưa được người dùng xác nhận)
-- **Ngày:** 2026-12-09
+- **Status:** Accepted (default, not yet confirmed by the user)
+- **Date:** 2026-12-09
 
-## Bối cảnh
+## Context
 
-Ingest là luồng ghi nhiều, cần co giãn theo lưu lượng app và gần như không có trạng thái. Query API là service dài hạn, cần kiểm soát rollout, probe, HPA, NetworkPolicy. Đặt cả hai lên một loại compute sẽ ép một trong hai bên phải chấp nhận phần vận hành không cần thiết.
+Ingest is a write-heavy path. It needs to scale with app traffic and is almost stateless. The query API is a long-lived service that needs control over rollouts, probes, HPA, and NetworkPolicy. Putting both on one compute type would force one side to accept operational work it does not need.
 
-## Quyết định
+## Decision
 
-- Ingest: API Gateway REST, WAF, Lambda arm64, Firehose, S3 lake. Không có server để patch.
-- Query: analyst-api trên EKS, Helm chart, Argo CD.
-- Hai phần nối với nhau qua S3 và Glue catalog. Không có kết nối đồng bộ giữa Lambda và pod.
+- Ingest: API Gateway REST, WAF, Lambda arm64, Firehose, S3 lake. No servers to patch.
+- Query: analyst-api on EKS, Helm chart, Argo CD.
+- The two halves connect through S3 and the Glue catalog. There is no synchronous connection between Lambda and the pod.
 
-## Phương án đã cân nhắc
+## Options considered
 
-| Phương án | Ưu | Nhược | Next Action |
+| Option | Pros | Cons | Next Action |
 |---|---|---|---|
-| Toàn bộ trên EKS | Một loại compute, một cách deploy | Ingest phải tự scale, tự vận hành Kafka hoặc consumer | Không chọn |
-| Toàn bộ serverless | Ít vận hành nhất | Query API dài hạn khó kiểm soát rollout và probe | Không chọn |
-| Lai (đã chọn) | Mỗi phần dùng đúng công cụ | Hai mô hình deploy, cần hiểu cả hai | Giữ, nếu người dùng xác nhận |
+| All on EKS | One compute type, one deployment method | Ingest must scale itself and run Kafka or consumers itself | Not chosen |
+| All serverless | Least operational work | A long-lived query API is hard to control for rollouts and probes | Not chosen |
+| Hybrid (chosen) | Each part uses the right tool | Two deployment models, both must be understood | Keep, if the user confirms |
 
-## Hệ quả
+## Consequences
 
-- Repo có cả CDK stack serverless lẫn Helm chart. Người đọc cần đọc `infra/` và `charts/` cùng lúc.
-- Bất kỳ thay đổi schema event nào phải đi qua `event-contract`, vì cả hai phía đều phụ thuộc vào nó.
+- The repo contains both the serverless CDK stack and the Helm chart. Readers need to read `infra/` and `charts/` together.
+- Any change to the event schema must go through `event-contract`, because both sides depend on it.

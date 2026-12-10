@@ -1,29 +1,29 @@
-# ADR 0007: cdk-nag là cổng chặn ở bước synth
+# ADR 0007: cdk-nag as a blocking gate at synth time
 
-- **Trạng thái:** Accepted (mặc định, chưa được người dùng xác nhận)
-- **Ngày:** 2026-12-09
+- **Status:** Accepted (default, not yet confirmed by the user)
+- **Date:** 2026-12-09
 
-## Bối cảnh
+## Context
 
-Lỗi cấu hình bảo mật như bucket không mã hóa, IAM wildcard hay API không có validation thường chỉ lộ ra khi đã deploy. Cần chặn chúng trước khi có tài nguyên thật.
+Security misconfigurations such as an unencrypted bucket, an IAM wildcard, or an API without validation usually surface only after deployment. They need to be blocked before real resources exist.
 
-## Quyết định
+## Decision
 
-- cdk-nag v3 chạy như validation plugin qua `cdk.Validations.of(app).addPlugins(...)` với rule pack `AwsSolutions`.
-- Finding không có acknowledgement làm `app.synth()` throw.
-- Mỗi acknowledgement phải có `id` và `reason`, viết ngay tại construct liên quan.
-- [compliance.test.ts](../../infra/test/compliance.test.ts) synth toàn bộ sandbox. Test fail thì CI fail.
+- cdk-nag v3 runs as a validation plugin through `cdk.Validations.of(app).addPlugins(...)` with the `AwsSolutions` rule pack.
+- A finding without an acknowledgement makes `app.synth()` throw.
+- Every acknowledgement must have an `id` and a `reason`, written right at the related construct.
+- [compliance.test.ts](../../infra/test/compliance.test.ts) synthesizes the entire sandbox. If the test fails, CI fails.
 
-## Phương án đã cân nhắc
+## Options considered
 
-| Phương án | Ưu | Nhược | Next Action |
+| Option | Pros | Cons | Next Action |
 |---|---|---|---|
-| Không có kiểm tra tĩnh | Không tốn thời gian | Lỗi lộ ra khi deploy hoặc không bao giờ lộ | Không chọn |
-| Checkov hoặc tfsec trên template | Độc lập với CDK | Đọc CloudFormation sau synth, khó map về construct | Không chọn |
-| cdk-nag trong synth (đã chọn) | Chạy đúng lúc synth, acknowledgement nằm cạnh code | Synth chậm hơn vài giây | Giữ |
+| No static checks | No time spent | Errors surface at deploy time, or never surface | Not chosen |
+| Checkov or tfsec on templates | Independent of CDK | Reads CloudFormation after synth, hard to map back to constructs | Not chosen |
+| cdk-nag during synth (chosen) | Runs at synth time, acknowledgements sit next to the code | Synth is a few seconds slower | Keep |
 
-## Hệ quả
+## Consequences
 
-- Acknowledgement là chỗ cần đọc kỹ. Mỗi cái là một quyết định bảo mật có lý do viết ra. Ví dụ: managed policy của AWS cho EKS, IAM wildcard của X-Ray, API công khai cho ingest.
-- Test gate cần timeout dài hơn mặc định. Synth đầy đủ mất vài giây và có thể vượt 5 giây khi chạy song song. Đã đặt 60 giây trong test.
-- Gate không thay thế review. Nó chỉ bắt được lỗi mà rule pack biết.
+- Acknowledgements need careful review. Each one is a security decision with its reason written down. Examples: the AWS managed policy for EKS, the X-Ray IAM wildcard, and the public API for ingest.
+- The test gate needs a longer timeout than the default. A full synth takes several seconds and can exceed 5 seconds when runs execute in parallel. The test sets 60 seconds.
+- The gate does not replace review. It only catches errors that the rule pack knows about.

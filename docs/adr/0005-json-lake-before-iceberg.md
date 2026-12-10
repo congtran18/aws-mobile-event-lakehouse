@@ -1,30 +1,30 @@
-# ADR 0005: Lake dạng JSON lines trước, chưa dùng Iceberg hay Parquet
+# ADR 0005: JSON lines lake first, no Iceberg or Parquet yet
 
-- **Trạng thái:** Accepted (mặc định, chưa được người dùng xác nhận)
-- **Ngày:** 2026-12-09
+- **Status:** Accepted (default, not yet confirmed by the user)
+- **Date:** 2026-12-09
 
-## Bối cảnh
+## Context
 
-Firehose ghi dữ liệu ngay khi nhận. Schema event còn đang thay đổi. Cần một lake đơn giản để kiểm chứng luồng trước, rồi mới tối ưu định dạng.
+Firehose writes data as soon as it arrives. The event schema is still changing. We need a simple lake to validate the pipeline first, and only then optimize the format.
 
-## Quyết định
+## Decision
 
-- Firehose ghi JSON lines, nén GZIP, mã hóa SSE-KMS.
-- Glue table dùng OpenX `org.openx.data.jsonserde.JsonSerDe` (khai báo trong `data-stack.ts`). Danh sách cột lấy từ `LAKE_COLUMNS` trong [lake.ts](../../packages/event-contract/src/lake.ts). Analyst-api khai báo cột metric bằng kiểu `LakeColumnName` lấy từ cùng nguồn, và [queries.test.ts](../../services/analyst-api/test/queries.test.ts) kiểm tra hai phía khớp nhau. (Trước đây là `events-table.ts`, đã xóa.)
-- Partition là `app_id` và `dt`, dùng partition projection.
-- Chưa có Iceberg, chưa có job compaction sang Parquet.
+- Firehose writes JSON lines, compressed with GZIP and encrypted with SSE-KMS.
+- The Glue table uses the OpenX `org.openx.data.jsonserde.JsonSerDe` (declared in `data-stack.ts`). The column list comes from `LAKE_COLUMNS` in [lake.ts](../../packages/event-contract/src/lake.ts). Analyst-api declares metric columns with the type `LakeColumnName`, taken from the same source, and [queries.test.ts](../../services/analyst-api/test/queries.test.ts) checks that both sides match. (It was previously `events-table.ts`, which has been deleted.)
+- Partitions are `app_id` and `dt`, using partition projection.
+- No Iceberg yet, and no compaction job to Parquet yet.
 
-## Phương án đã cân nhắc
+## Options considered
 
-| Phương án | Ưu | Nhược | Next Action |
+| Option | Pros | Cons | Next Action |
 |---|---|---|---|
-| JSON lines (đã chọn) | Ghi thẳng từ Firehose, dễ đọc khi debug, không cần job | Athena quét nhiều byte hơn. Chưa có kiểu dữ liệu nghiêm ngặt cho `properties`. | Giữ cho giai đoạn đầu |
-| Parquet qua Firehose record format conversion | Quét ít byte hơn, chi phí Athena thấp hơn | Phải có schema cố định trước. Thay đổi schema khó hơn. | Chuyển khi schema ổn định |
-| Iceberg | Schema evolution, time travel, compaction | Thêm nhiều thành phần vận hành. Chưa cần ở quy mô hiện tại. | Cân nhắc sau |
+| JSON lines (chosen) | Written directly by Firehose, easy to read when debugging, no job needed | Athena scans more bytes. There is no strict data type for `properties` yet. | Keep for the early phase |
+| Parquet via Firehose record format conversion | Scans fewer bytes, lower Athena cost | A fixed schema is required up front. Schema changes are harder. | Switch once the schema is stable |
+| Iceberg | Schema evolution, time travel, compaction | Adds many operational components. Not needed at the current scale. | Consider later |
 
-## Hệ quả
+## Consequences
 
-- Cột `properties` khai báo là `map<string,string>`. Chưa kiểm chứng trên Athena thật rằng SerDe đọc đúng các giá trị số bị ép thành chuỗi. Đây là một trong các mục chưa kiểm chứng.
-- Chi phí Athena tỷ lệ với byte quét. Partition projection giúp giảm số prefix được quét, nhưng không giảm kích thước từng file JSON.
-- **Bản vá ngày 2026-12-10: Firehose phải tách record trước.** Ingest ghép nhiều dòng JSON vào một record ([ADR 0009](0009-batch-endpoint-and-record-packing.md)). Theo tài liệu AWS, record như vậy phải bật `RecordDeAggregation` (SubRecordType `JSON`), nếu không cả record thành một dòng không đọc được. Thứ tự processor là `RecordDeAggregation`, rồi `MetadataExtraction` (JQ lấy `app_id`), rồi `AppendDelimiterToRecord` để mỗi event nằm trên một dòng. `AppendDelimiterToRecord` không cần tham số: tài liệu AWS ghi rõ điều này.
-- **Bản vá cùng ngày:** Glue đặt `ignore.malformed.json = true`, nên một dòng hỏng thành NULL thay vì làm lỗi cả query. Bucket lake chuyển `events/` sang Intelligent-Tiering sau 30 ngày (không dùng STANDARD_IA vì nó tính tối thiểu 128 KB cho mỗi object nhỏ mà Firehose tạo ra), và xóa `errors/` sau 30 ngày. Lake không tự xóa event.
+- The `properties` column is declared as `map<string,string>`. Not yet verified on real Athena that the SerDe correctly reads numeric values that were coerced to strings. This is one of the unverified items.
+- Athena cost scales with bytes scanned. Partition projection reduces the number of prefixes scanned, but does not reduce the size of each JSON file.
+- **Patch dated 2026-12-10: Firehose must split records first.** Ingest packs multiple JSON lines into one record ([ADR 0009](0009-batch-endpoint-and-record-packing.md)). According to the AWS documentation, such a record must have `RecordDeAggregation` enabled (SubRecordType `JSON`), otherwise the whole record becomes one unreadable line. The processor order is `RecordDeAggregation`, then `MetadataExtraction` (JQ extracts `app_id`), then `AppendDelimiterToRecord` so each event sits on its own line. `AppendDelimiterToRecord` takes no parameters: the AWS documentation states this explicitly.
+- **Same-day patch:** Glue sets `ignore.malformed.json = true`, so a broken line becomes NULL instead of failing the whole query. The lake bucket moves `events/` to Intelligent-Tiering after 30 days (STANDARD_IA is not used because it bills a 128 KB minimum for each small object that Firehose creates), and deletes `errors/` after 30 days. The lake never deletes events on its own.

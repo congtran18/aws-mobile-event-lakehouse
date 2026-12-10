@@ -1,60 +1,60 @@
-# Runbook: ingest trả 503 hoặc 5xx tăng
+# Runbook: ingest returns 503 or 5xx rises
 
-> **Trạng thái:** Quy trình dự kiến. Chưa diễn tập trên AWS vì repo chưa được deploy. Tên metric CloudWatch dưới đây cần đối chiếu với tài liệu AWS trước khi dùng thật.
+> **Status:** Expected procedure. Not yet rehearsed on AWS because the repo has not been deployed. The CloudWatch metric names below must be checked against the AWS documentation before real use.
 
-## Triệu chứng
+## Symptoms
 
-- Tỷ lệ 503 từ `POST /v1/events` tăng so với baseline.
-- Hoặc `5XXError` của API Gateway tăng.
-- Hoặc Lambda `Errors` và `Throttles` tăng.
+- The 503 rate from `POST /v1/events` is up compared with baseline.
+- Or the API Gateway `5XXError` count is up.
+- Or Lambda `Errors` and `Throttles` are up.
 
-## Hiểu trước: 503 đến từ đâu
+## Background: where the 503 comes from
 
-| Status | Nguồn | Ý nghĩa | Client nên làm |
+| Status | Source | Meaning | What the client should do |
 |---|---|---|---|
-| 503 kèm `retry-after: 5` | Handler, khi sink lỗi | Firehose throttle hoặc lỗi tạm thời | Retry sau 5 giây |
-| 5xx do API Gateway | Gateway hoặc integration | Lambda lỗi hoặc timeout | Retry, nhưng cần xem log |
-| 422, 413, 400 | Handler | Lỗi phía client | Không retry, sửa payload |
+| 503 with `retry-after: 5` | Handler, when the sink fails | Firehose throttling or a transient error | Retry after 5 seconds |
+| 5xx from API Gateway | Gateway or integration | Lambda error or timeout | Retry, but check the logs |
+| 422, 413, 400 | Handler | Client-side error | Do not retry, fix the payload |
 
-Chỉ 503 từ handler là tín hiệu có chủ đích. Các status còn lại có nghĩa Lambda hoặc gateway đang lỗi.
+Only a 503 from the handler is an intentional signal. The other statuses mean Lambda or the gateway is failing.
 
-Với `POST /v1/events/batch` (tối đa 100 event trong một request), sink đã gửi lại các record bị từ chối tối đa 3 lần trước khi trả 503. Khi 503 xuất hiện, cả batch không được xác nhận. Các record đã ghi trong lượt trước đó có thể bị ghi lại khi client retry. Trùng được khử khi query theo [ADR 0008](../adr/0008-downstream-dedupe-and-partition-time.md). Xem [ADR 0009](../adr/0009-batch-endpoint-and-record-packing.md).
+For `POST /v1/events/batch` (up to 100 events in one request), the sink retries rejected records up to 3 times before it returns 503. When a 503 appears, the whole batch is not acknowledged. Records written in an earlier attempt may be written again when the client retries. Duplicates are removed at query time, as described in [ADR 0008](../adr/0008-downstream-dedupe-and-partition-time.md). See [ADR 0009](../adr/0009-batch-endpoint-and-record-packing.md).
 
-## Cảnh báo đã cấu hình
+## Configured alarms
 
-Stack `ingest` tạo bốn alarm, gửi về SNS topic `<prefix>-ingest-alarms`. Topic được mã hóa bằng khóa riêng `IngestAlarmKey` (CMK, xoay khóa hằng năm). Không dùng `aws/sns` vì CloudWatch không gửi được thông báo tới topic mã hóa bằng khóa đó. Topic từ chối request không dùng TLS và chỉ cho phép CloudWatch publish trong account này. Xem [ADR 0013](../adr/0013-time-budgets-concurrency-waf-and-alarm-key.md).
+The `ingest` stack creates four alarms and sends them to the SNS topic `<prefix>-ingest-alarms`. The topic is encrypted with its own key, `IngestAlarmKey` (a CMK, rotated yearly). Do not use `aws/sns`, because CloudWatch cannot deliver notifications to a topic encrypted with that key. The topic rejects requests that do not use TLS and only lets CloudWatch publish from this account. See [ADR 0013](../adr/0013-time-budgets-concurrency-waf-and-alarm-key.md).
 
-Kiểm tra sau mỗi lần deploy: gửi một alarm thử (`aws cloudwatch set-alarm-state` tới trạng thái ALARM) và xác nhận subscriber nhận được thông báo. Việc này chưa được kiểm chứng trên AWS thật.
+After each deploy, send a test alarm (`aws cloudwatch set-alarm-state` to the ALARM state) and confirm that the subscriber receives the notification. This has not been verified on real AWS.
 
-| Alarm | Ngưỡng | Ý nghĩa |
+| Alarm | Threshold | Meaning |
 |---|---|---|
-| `LambdaErrorsAlarm` | 5 lỗi trong 5 phút | Lambda ingest đang lỗi |
-| `LambdaThrottlesAlarm` | 1 throttle trong 5 phút | Đã chạm reserved concurrency |
-| `Api5xxAlarm` | 10 lỗi 5xx trong 5 phút | API trả 5xx |
-| `LakeDeliveryFailedAlarm` | Trung bình `DeliveryToS3.Success` dưới 1 trong 15 phút | Có lần giao hàng tới S3 thất bại |
+| `LambdaErrorsAlarm` | 5 errors in 5 minutes | The ingest Lambda is failing |
+| `LambdaThrottlesAlarm` | 1 throttle in 5 minutes | Reserved concurrency has been reached |
+| `Api5xxAlarm` | 10 5xx errors in 5 minutes | The API is returning 5xx |
+| `LakeDeliveryFailedAlarm` | Average `DeliveryToS3.Success` below 1 over 15 minutes | A delivery to S3 failed |
 
-Không có dữ liệu thì alarm không báo (`notBreaching`), vì không có traffic không phải là sự cố.
+With no data, the alarm does not fire (`notBreaching`), because no traffic is not an incident.
 
-**Topic chưa có người nhận.** Thêm subscriber sau khi deploy, ví dụ `aws sns subscribe --topic-arn <ARN> --protocol email --notification-endpoint <địa chỉ trực>`. Không có subscriber thì alarm đổi trạng thái nhưng không ai được báo.
+**The topic has no recipients yet.** Add a subscriber after deploy, for example `aws sns subscribe --topic-arn <ARN> --protocol email --notification-endpoint <on-call address>`. Without a subscriber, the alarm changes state but nobody is notified.
 
-## Bước xử lý
+## Response steps
 
-1. **Xác định nguồn.** So sánh `5XXError` của API Gateway với số 503 trong log Lambda. Nếu khớp, lỗi nằm ở sink.
-2. **Xem log Lambda.** Log là JSON có cấu trúc, có trường `level`. Lọc `message = "sink_write_failed"` để thấy lỗi ghi Firehose. Dòng này có `requestId`, `events` (số event trong request) và `error` (tên lỗi). Không có `event_id`, vì một request batch có nhiều event. Dòng `event_accepted` mới có `event_id`. Log không chứa payload của event.
-3. **Kiểm tra Firehose.** Xem metric throttle của delivery stream `<prefix>-events`, và metric giao hàng thành công tới S3.
-4. **Kiểm tra `errors/` trên S3.** Nếu có object mới, Firehose đang không giao được record. Đây là dữ liệu cần xử lý lại, không phải mất.
-5. **Quyết định.**
-   - Throttle ngắn: để client retry. Không cần làm gì.
-   - Lỗi cấu hình sau deploy mới: rollback stack CDK về commit trước, rồi deploy lại.
-   - Lỗi IAM: kiểm tra role Lambda và role Firehose trong `ingest-stack.ts` và `data-stack.ts`.
+1. **Identify the source.** Compare the API Gateway `5XXError` count with the number of 503s in the Lambda logs. If they match, the error is in the sink.
+2. **Check the Lambda logs.** Logs are structured JSON with a `level` field. Filter on `message = "sink_write_failed"` to see Firehose write errors. That line has `requestId`, `events` (the number of events in the request), and `error` (the error name). It has no `event_id`, because a batch request holds many events. Only the `event_accepted` line has an `event_id`. Logs do not contain event payloads.
+3. **Check Firehose.** Look at the throttle metric for the delivery stream `<prefix>-events`, and at the successful-delivery metric to S3.
+4. **Check `errors/` on S3.** If there are new objects, Firehose cannot deliver some records. This data needs reprocessing. It is not lost.
+5. **Decide.**
+   - Short throttle: let the client retry. No action needed.
+   - Configuration error after a new deploy: roll the CDK stack back to the previous commit, then deploy again.
+   - IAM error: check the Lambda role and the Firehose role in `ingest-stack.ts` and `data-stack.ts`.
 
-## Tiêu chí xác nhận đã xử lý
+## Criteria for confirming the issue is resolved
 
-- Tỷ lệ 503 về mức baseline trong 15 phút.
-- Không có object mới trong `errors/` sau thời điểm xử lý.
-- Số event trong S3 tăng đều theo giờ, không có khoảng trống.
+- The 503 rate is back to baseline within 15 minutes.
+- No new objects appear in `errors/` after the handling time.
+- The S3 event count rises steadily each hour, with no gaps.
 
-## Không làm
+## Don't do
 
-- Không tăng `maxAttempts` ở client để che lỗi. Làm vậy chỉ đẩy tải vào Firehose.
-- Không tắt WAF hoặc throttling để "thông" traffic. Đây là kiểm soát bảo mật.
+- Do not raise `maxAttempts` on the client to hide the errors. That only pushes more load onto Firehose.
+- Do not turn off WAF or throttling to "unblock" traffic. These are security controls.

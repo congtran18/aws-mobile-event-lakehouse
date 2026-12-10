@@ -1,25 +1,25 @@
-# ADR 0002: CDK TypeScript thay vì Terraform
+# ADR 0002: CDK TypeScript instead of Terraform
 
-- **Trạng thái:** Accepted (mặc định, chưa được người dùng xác nhận)
-- **Ngày:** 2026-12-09
+- **Status:** Accepted (default, not yet confirmed by the user)
+- **Date:** 2026-12-09
 
-## Bối cảnh
+## Context
 
-Repo đã có application code bằng TypeScript. Infra cần cùng toolchain (pnpm, Biome, Vitest) và cần test được bằng code thường.
+The repo already has application code in TypeScript. Infra needs the same toolchain (pnpm, Biome, Vitest) and must be testable with ordinary code.
 
-## Quyết định
+## Decision
 
-Dùng AWS CDK v2 viết bằng TypeScript. Mỗi stack là một class. Test dùng `aws-cdk-lib/assertions` và `Template.fromStack`. Security gate dùng cdk-nag (xem [ADR 0007](0007-cdk-nag-as-synth-gate.md)).
+Use AWS CDK v2 written in TypeScript. Each stack is a class. Tests use `aws-cdk-lib/assertions` and `Template.fromStack`. The security gate uses cdk-nag (see [ADR 0007](0007-cdk-nag-as-synth-gate.md)).
 
-## Phương án đã cân nhắc
+## Options considered
 
-| Phương án | Ưu | Nhược | Next Action |
+| Option | Pros | Cons | Next Action |
 |---|---|---|---|
-| Terraform (HCL) | Hệ sinh thái lớn, state rõ ràng, phổ biến ở nhiều đội | Ngôn ngữ thứ hai, test khó hơn, module phải tự quản | Cân nhắc nếu đội đã dùng Terraform |
-| CDK TypeScript (đã chọn) | Cùng ngôn ngữ app, test bằng Vitest, type-check được | Synth phải chạy được trước khi biết diff, CloudFormation là backend | Giữ |
-| Pulumi | Ngôn ngữ thật, multi-cloud | Thêm một vendor và state backend | Không chọn |
+| Terraform (HCL) | Large ecosystem, clear state, common across many teams | A second language, harder to test, modules must be managed by hand | Consider it if the team already uses Terraform |
+| CDK TypeScript (chosen) | Same language as the app, tests run with Vitest, type-checkable | Synth must run before the diff is known, CloudFormation is the backend | Keep |
+| Pulumi | A real programming language, multi-cloud | Adds a vendor and a state backend | Not chosen |
 
-## Hệ quả
+## Consequences
 
-- `infra/tsconfig.json` tắt `exactOptionalPropertyTypes`, ngoại lệ so với `tsconfig.base.json`. Đã kiểm chứng (2026-12-09): bật cờ này cho infra cho ra 4 lỗi TS2375 ở `app-builder.ts`, `data-stack.ts` (2 chỗ) và `ingest-stack.ts`. Lỗi đều là class CDK cụ thể (`Vpc`, `Bucket`, `RestApi`) không gán được vào interface `IVpc`, `IBucket`, `IRestApi`. Sửa được bằng cách thêm `| undefined` ở chỗ khai báo, nhưng chưa làm vì ngoài phạm vi.
-- Synth không gọi AWS API trong code hiện tại. Đã kiểm chứng (2026-12-09): `cdk synth -c stage=sandbox` exit 0 khi unset biến môi trường AWS, trỏ `AWS_SHARED_CREDENTIALS_FILE` và `AWS_CONFIG_FILE` về `/dev/null`, tắt IMDS. `dev` cũng synth được. `prod` cố ý fail cho tới khi `repoUrl` không còn là placeholder. Điều này xác nhận CI có thể chạy synth không cần credential.
+- `infra/tsconfig.json` turns off `exactOptionalPropertyTypes`, an exception to `tsconfig.base.json`. Verified (2026-12-09): enabling this flag for infra produces 4 TS2375 errors in `app-builder.ts`, `data-stack.ts` (2 places), and `ingest-stack.ts`. Every error comes from a concrete CDK class (`Vpc`, `Bucket`, `RestApi`) that cannot be assigned to the interfaces `IVpc`, `IBucket`, `IRestApi`. They can be fixed by adding `| undefined` at the declaration sites, but this has not been done because it is out of scope.
+- Synth does not call any AWS API in the current code. Verified (2026-12-09): `cdk synth -c stage=sandbox` exits 0 with AWS environment variables unset, `AWS_SHARED_CREDENTIALS_FILE` and `AWS_CONFIG_FILE` pointing to `/dev/null`, and IMDS disabled. `dev` also synthesizes. `prod` intentionally fails until `repoUrl` is no longer a placeholder. This confirms that CI can run synth without credentials.

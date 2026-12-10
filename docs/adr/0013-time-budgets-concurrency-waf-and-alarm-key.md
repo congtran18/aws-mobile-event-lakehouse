@@ -1,65 +1,65 @@
-# ADR 0013: Ngân sách thời gian, giới hạn đồng thời, WAF đếm body và khóa KMS cho alarm
+# ADR 0013: Time budgets, concurrency limits, WAF body counting, and the alarm KMS key
 
-- **Trạng thái:** Accepted (đề xuất của người viết code, chưa được người dùng xác nhận)
-- **Ngày:** 2026-12-10
+- **Status:** Accepted (proposed by the author of this code, not yet confirmed by the user)
+- **Date:** 2026-12-10
 
-## Bối cảnh
+## Context
 
-Review bên ngoài đợt hai nêu bốn rủi ro trong đường ingest và analyst API:
+An external review in the second round raised four risks in the ingest path and the analyst API:
 
-1. **Alarm không bao giờ tới được ai.** Topic SNS của alarm dùng khóa `alias/aws/sns`. CloudWatch không gửi được thông báo tới topic mã hóa bằng khóa AWS-managed này, nên alarm đổi trạng thái nhưng không có gì được gửi đi. Review xếp đây là mức nghiêm trọng cao nhất.
-2. **Retry lồng nhau có thể vượt timeout Lambda.** SDK retry tối đa 3 lần, sink retry tối đa 3 lần, và Lambda chỉ có 15 s. Không có giới hạn tổng thì một Firehose chậm có thể làm hàm bị dừng giữa chừng.
-3. **Rule WAF trên body chặn event hợp lệ.** `SizeRestrictions_BODY` đã được chuyển sang đếm ở đợt trước. Ba rule body khác của Common Rule Set (`CrossSiteScripting_BODY`, `GenericLFI_BODY`, `GenericRFI_BODY`) vẫn chặn, và chúng khớp các chuỗi thường gặp trong JSON như `<`, `../`, URL.
-4. **analyst-api không giới hạn số query đồng thời.** Athena có quota DML dùng chung cho cả account. HPA theo CPU không phản ánh đúng tải, vì service chủ yếu chờ Athena, CPU thấp nhưng query vẫn chồng lên nhau.
+1. **Alarms never reach anyone.** The alarm SNS topic uses the `alias/aws/sns` key. CloudWatch cannot deliver notifications to a topic encrypted with this AWS-managed key, so alarms change state but nothing gets sent. The review rated this the highest severity.
+2. **Nested retries can exceed the Lambda timeout.** The SDK retries up to 3 times, the sink retries up to 3 times, and Lambda has only 15 s. Without an overall limit, a slow Firehose can stop the function partway through.
+3. **WAF body rules block valid events.** `SizeRestrictions_BODY` was switched to count in the previous round. The three other body rules in the Common Rule Set (`CrossSiteScripting_BODY`, `GenericLFI_BODY`, `GenericRFI_BODY`) still block, and they match common strings in JSON such as `<`, `../`, and URLs.
+4. **analyst-api has no limit on concurrent queries.** Athena has a DML quota shared across the account. HPA on CPU does not reflect the real load, since the service mostly waits on Athena. CPU stays low while queries pile up on top of each other.
 
-## Quyết định
+## Decision
 
-**Alarm có khóa riêng.** `IngestAlarmKey` là CMK có xoay khóa hằng năm. Key policy chỉ cho `cloudwatch.amazonaws.com` dùng `kms:Decrypt` và `kms:GenerateDataKey*`, với điều kiện `aws:SourceAccount` là account này. Topic policy cho phép đúng principal đó `sns:Publish`, cũng có điều kiện `aws:SourceAccount`. Prod giữ khóa (`RETAIN`), sandbox và dev xóa khi destroy. Chi tiết ở [ingest-stack.ts](../../infra/lib/stacks/ingest-stack.ts).
+**The alarms get their own key.** `IngestAlarmKey` is a CMK with annual key rotation. The key policy lets only `cloudwatch.amazonaws.com` use `kms:Decrypt` and `kms:GenerateDataKey*`, conditioned on `aws:SourceAccount` being this account. The topic policy allows that same principal `sns:Publish`, also conditioned on `aws:SourceAccount`. Prod retains the key (`RETAIN`), while sandbox and dev delete it on destroy. Details in [ingest-stack.ts](../../infra/lib/stacks/ingest-stack.ts).
 
-**Ngân sách thời gian theo tầng:**
+**Time budgets by layer:**
 
-| Tầng | Giới hạn | Ở đâu |
+| Layer | Limit | Where |
 |---|---|---|
-| Một lần `writeRecords` | 10 s, dùng chung cho mọi chunk | `timeBudgetMs` trong [sink.ts](../../services/ingest/src/sink.ts) |
-| Một lần gọi `PutRecordBatch` | Bằng thời gian còn lại, qua `AbortSignal.timeout` | sink.ts |
-| Pause giữa các lượt retry | Bị cắt theo thời gian còn lại. Hết ngân sách thì không retry. | sink.ts |
-| Một HTTP request tới Firehose | `requestTimeout` 3 s, `connectionTimeout` 1 s, `maxAttempts` 3, `retryMode` adaptive | [index.ts](../../services/ingest/src/index.ts) |
-| Lambda | 15 s, cao hơn ngân sách 10 s để có chỗ khởi tạo và trả lời | [ingest-stack.ts](../../infra/lib/stacks/ingest-stack.ts) |
-| Một query Athena | `ATHENA_TIMEOUT_MS` (30 s) cho cả query. Mỗi API call có `callTimeoutMs` 5 s. | [athena.ts](../../services/analyst-api/src/athena.ts) |
+| One `writeRecords` call | 10 s, shared across all chunks | `timeBudgetMs` in [sink.ts](../../services/ingest/src/sink.ts) |
+| One `PutRecordBatch` call | The time remaining, enforced via `AbortSignal.timeout` | sink.ts |
+| Pause between retry attempts | Cut to the time remaining. When the budget runs out, no retry. | sink.ts |
+| One HTTP request to Firehose | `requestTimeout` 3 s, `connectionTimeout` 1 s, `maxAttempts` 3, `retryMode` adaptive | [index.ts](../../services/ingest/src/index.ts) |
+| Lambda | 15 s, higher than the 10 s budget to leave room for initialization and the response | [ingest-stack.ts](../../infra/lib/stacks/ingest-stack.ts) |
+| One Athena query | `ATHENA_TIMEOUT_MS` (30 s) for the whole query. Each API call has `callTimeoutMs` 5 s. | [athena.ts](../../services/analyst-api/src/athena.ts) |
 
-Hai lớp retry được giữ có chủ đích. SDK retry các lỗi tầng mạng và throttle. Sink retry các record bị từ chối trong `FailedPutCount`, là lỗi mà SDK không thấy. Ngân sách làm cho tổng thời gian bị chặn, dù số lần gọi có thể nhiều hơn một lớp đơn lẻ.
+The two retry layers are kept on purpose. The SDK retries network-level errors and throttling. The sink retries the records rejected in `FailedPutCount`, which are errors the SDK never sees. The budget caps the total time, even though the number of calls may be higher than with a single layer.
 
-**WAF:** bốn rule body trong `AWSManagedRulesCommonRuleSet` (`SizeRestrictions_BODY`, `CrossSiteScripting_BODY`, `GenericLFI_BODY`, `GenericRFI_BODY`) chuyển sang `count`. Lambda là điểm kiểm soát thật, nhờ schema Zod và `MAX_BATCH_BODY_BYTES`.
+**WAF:** the four body rules in `AWSManagedRulesCommonRuleSet` (`SizeRestrictions_BODY`, `CrossSiteScripting_BODY`, `GenericLFI_BODY`, `GenericRFI_BODY`) are switched to `count`. Lambda is the real enforcement point, through the Zod schema and `MAX_BATCH_BODY_BYTES`.
 
-Lưu ý sửa lại so với bản nháp: trước đây ADR ghi `SQLi_BODY` vẫn chặn. Điều đó sai. `SQLi_BODY` thuộc `AWSManagedRulesSQLiRuleSet`, không thuộc Common Rule Set, và group này chưa được gắn vào WebACL lúc viết ADR. Từ [ADR 0014](0014-prod-gaps-closed-without-deploy.md), group được gắn ở chế độ count. Chưa có rule SQLi nào chặn request.
+Correction to the draft: the earlier ADR said `SQLi_BODY` still blocked. That was wrong. `SQLi_BODY` belongs to `AWSManagedRulesSQLiRuleSet`, not the Common Rule Set, and that group was not attached to the WebACL when this ADR was written. As of [ADR 0014](0014-prod-gaps-closed-without-deploy.md), the group is attached in count mode. No SQLi rule blocks any request yet.
 
-**Giới hạn đồng thời trong analyst-api:** mỗi pod có `ConcurrencyLimit` ([limiter.ts](../../services/analyst-api/src/limiter.ts)), mặc định 2 (`ATHENA_MAX_CONCURRENCY`, từ 1 đến 16). Request vượt giới hạn nhận `503 {"error":"busy"}` và `retry-after: 1`, không được xếp hàng. Request không hợp lệ không chiếm slot.
+**Concurrency limit in analyst-api:** each pod has a `ConcurrencyLimit` ([limiter.ts](../../services/analyst-api/src/limiter.ts)), default 2 (`ATHENA_MAX_CONCURRENCY`, range 1 to 16). A request over the limit gets `503 {"error":"busy"}` and `retry-after: 1`, and is not queued. Invalid requests do not take a slot.
 
-**Lifecycle S3:** `events/` chuyển sang Intelligent-Tiering sau 30 ngày, không dùng STANDARD_IA. Xem [ADR 0005](0005-json-lake-before-iceberg.md).
+**S3 lifecycle:** `events/` moves to Intelligent-Tiering after 30 days, not to STANDARD_IA. See [ADR 0005](0005-json-lake-before-iceberg.md).
 
-**Sandbox:** `systemNodeMin` từ 1 lên 2, để một node lỗi hoặc đang nâng cấp không làm Argo CD và các pod hệ thống mất hết.
+**Sandbox:** `systemNodeMin` goes from 1 to 2, so one failed or upgrading node does not take down Argo CD and all the system pods.
 
-## Phương án đã cân nhắc
+## Alternatives considered
 
-| Hạng mục | Phương án | Ưu | Nhược | Next Action |
+| Item | Option | Pros | Cons | Next Action |
 |---|---|---|---|---|
-| Khóa alarm | `alias/aws/sns` (cũ) | Không tạo khóa | CloudWatch không gửi được, alarm vô hình | Loại bỏ |
-| Khóa alarm | CMK riêng (chọn) | Alarm hoạt động, có key policy rõ ràng | Thêm một khóa KMS phải trả phí | Giữ |
-| Retry | Tắt SDK retry, chỉ sink retry | Ít lớp hơn | Mất retry tầng mạng và throttle | Không chọn |
-| Retry | Giữ cả hai và đặt ngân sách (chọn) | Phủ cả hai loại lỗi | Số lần gọi tối đa khó đoán hơn | Giữ, kiểm bằng test ngân sách |
-| Concurrency | Xếp hàng (queue) | Không trả lỗi cho client | Request giữ kết nối khi quota đầy, pod trông khỏe trong khi mọi caller chờ | Không chọn |
-| Concurrency | Từ chối 503 (chọn) | Phản hồi nhanh, client tự retry | Client phải xử lý 503 | Giữ |
-| WAF body | Chặn cả bốn rule | Chặn sớm tấn công | Chặn event hợp lệ | Không chọn |
-| WAF body | Đếm bốn rule của Common Rule Set (chọn) | Không mất event hợp lệ | Request khớp pattern vẫn vào Lambda | Đọc metric đếm sau hai tuần, rồi quyết định chặn |
-| S3 | STANDARD_IA | Giá lưu trữ thấp hơn | Tính tối thiểu 128 KB mỗi object nhỏ | Không chọn |
-| S3 | Intelligent-Tiering (chọn) | Không có kích thước tối thiểu | Có phí giám sát theo object | Đối chiếu bảng giá, xem rủi ro bên dưới |
+| Alarm key | `alias/aws/sns` (old) | No key to create | CloudWatch cannot deliver, alarms are invisible | Remove |
+| Alarm key | Dedicated CMK (chosen) | Alarms work, explicit key policy | One more KMS key, which incurs a fee | Keep |
+| Retry | Turn off SDK retry, sink retry only | Fewer layers | Loses retry for network and throttling errors | Not chosen |
+| Retry | Keep both and set a budget (chosen) | Covers both kinds of error | Maximum call count is harder to predict | Keep, verify with budget tests |
+| Concurrency | Queue requests | Clients get no error | Requests hold connections while the quota is full. The pod looks healthy while every caller waits. | Not chosen |
+| Concurrency | Reject with 503 (chosen) | Fast response, clients retry on their own | Clients must handle 503 | Keep |
+| WAF body | Block all four rules | Blocks attacks early | Blocks valid events | Not chosen |
+| WAF body | Count the four Common Rule Set rules (chosen) | No valid events lost | Requests that match the patterns still reach Lambda | Read the count metrics after two weeks, then decide on blocking |
+| S3 | STANDARD_IA | Lower storage price | 128 KB minimum billing per small object | Not chosen |
+| S3 | Intelligent-Tiering (chosen) | No minimum object size | Per-object monitoring fee | Check against the price list, see risks below |
 
-## Hệ quả và rủi ro còn lại
+## Consequences and remaining risks
 
-- **Quota Athena chưa được xác nhận.** Tôi tra được quota DML của ap-southeast-1 là 100 trong tài liệu AWS. Review ghi 20. Nếu là 20, thì 10 pod × 2 = 20 sẽ chiếm hết quota và các người dùng khác (ETL, console) bị từ chối. **Next Action:** đọc giá trị trong Service Quotas của account prod trước khi deploy, và chỉnh `maxConcurrency` hoặc `maxReplicas` cho khớp.
-- **WAF đếm nghĩa là payload độc hại vẫn đi tới Lambda.** Rủi ro thấp hơn với analytics vì không có chỗ nào render HTML và Lambda validate schema. Nhưng đây là một thay đổi về chính sách bảo mật. **Next Action:** bật metric đếm, xem `CountedRequests` theo rule trong hai tuần trên traffic thật, rồi quyết định có chuyển sang block không.
-- **Chưa có rule SQL injection nào chặn ở edge.** Rule SQLi đã gắn ở chế độ count từ [ADR 0014](0014-prod-gaps-closed-without-deploy.md). Lambda validate schema và không ghép giá trị vào SQL, nên không có đường SQL injection vào Athena. Rủi ro còn lại là payload SQL đi vào lake như dữ liệu thường. **Next Action:** đọc metric đếm của cả hai group trong hai tuần, rồi quyết định chặn.
-- **Alarm qua CMK chưa được kiểm chứng trên AWS.** Đây là hành vi theo tài liệu CloudWatch và SNS. Chỉ xác nhận khi có deploy thật và một alarm thử nghiệm đến được subscriber.
-- **Phí giám sát của Intelligent-Tiering tính theo số object.** Mỗi partition trong 5 phút có thể tạo nhiều file nhỏ. Chưa đối chiếu con số phí với bảng giá hiện hành. **Next Action:** đếm object mỗi ngày trên lake, đối chiếu với bảng giá, rồi xác nhận lại lựa chọn này.
-- **HPA theo CPU vẫn là tín hiệu yếu.** Giữ lại vì đã có sẵn. Tín hiệu đúng hơn là số lần `busy` hoặc số query đang chạy, cần metric tùy chỉnh. **Next Action:** thêm khi có dữ liệu về tần suất 503 busy.
-- **Chưa có test end-to-end cho ngân sách thời gian.** Các test dùng fake clock để kiểm logic. Thời gian thật của Firehose và Lambda chưa đo.
+- **The Athena quota is not confirmed.** I found that the DML quota for ap-southeast-1 is 100 in the AWS documentation. The review says 20. If it is 20, then 10 pods × 2 = 20 would consume the whole quota, and other users (ETL, console) would be rejected. **Next Action:** read the value in Service Quotas for the prod account before deploying, and adjust `maxConcurrency` or `maxReplicas` to match.
+- **Count-only WAF means malicious payloads still reach Lambda.** The risk is lower for analytics because nothing renders HTML and Lambda validates the schema. But this is a change in security policy. **Next Action:** enable the count metric, check `CountedRequests` per rule over two weeks of real traffic, then decide whether to switch to block.
+- **No SQL injection rule blocks at the edge yet.** The SQLi rule has been attached in count mode since [ADR 0014](0014-prod-gaps-closed-without-deploy.md). Lambda validates the schema and never concatenates values into SQL, so there is no SQL injection path from ingest into Athena. The remaining risk is SQL payloads entering the lake as ordinary data. **Next Action:** read the count metrics for both groups over two weeks, then decide on blocking.
+- **The alarm path through the CMK is not verified on AWS.** This is the documented behavior of CloudWatch and SNS. Confirm it only with a real deploy and a test alarm that reaches a subscriber.
+- **The Intelligent-Tiering monitoring fee is charged per object.** Each partition in a 5-minute window can create many small files. The fee has not been checked against the current price list. **Next Action:** count objects per day on the lake, compare with the price list, then reconfirm this choice.
+- **CPU-based HPA is still a weak signal.** It is kept because it already exists. A better signal is the number of `busy` responses or running queries, which would need a custom metric. **Next Action:** add it once there is data on how often 503 busy responses occur.
+- **No end-to-end test covers the time budgets.** The tests use a fake clock to check the logic. Real Firehose and Lambda timings have not been measured.

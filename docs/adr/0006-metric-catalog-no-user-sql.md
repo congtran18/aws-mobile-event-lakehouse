@@ -1,33 +1,33 @@
-# ADR 0006: Danh mục metric cố định, client không gửi SQL
+# ADR 0006: Fixed metric catalog, clients do not send SQL
 
-- **Trạng thái:** Accepted (mặc định, chưa được người dùng xác nhận)
-- **Ngày:** 2026-12-09
+- **Status:** Accepted (default, not yet confirmed by the user)
+- **Date:** 2026-12-09
 
-## Bối cảnh
+## Context
 
-analyst-api mở ra cho nội bộ truy vấn dữ liệu sự kiện. Nếu nhận SQL từ client, một request có thể quét toàn bộ lake, đọc cột nhạy cảm, hoặc làm Athena tốn tiền.
+analyst-api is exposed internally so people can query event data. If it accepted SQL from clients, a single request could scan the entire lake, read sensitive columns, or run up the Athena bill.
 
-## Quyết định
+## Decision
 
-- Mỗi metric là một mục trong `METRICS` ở [queries.ts](../../services/analyst-api/src/queries.ts), có `id`, `description`, `maxRows` và hàm `sql`.
-- Client chỉ gửi `metricId`, `app_id` và khoảng ngày. Giá trị được bind qua `ExecutionParameters` của Athena. Athena thay mỗi `?` bằng một biểu thức SQL, nên mỗi chuỗi phải được bọc dấu nháy đơn, dấu `'` bên trong nhân đôi (`toAthenaParameter` trong [athena.ts](../../services/analyst-api/src/athena.ts)). Trước bản vá 2026-12-10, thiếu bước này nên mọi query thật lỗi.
-- Cột đếm (`numeric` trong `METRICS`) được chuyển thành số trong response. Client không phải parse chuỗi. Chỉ chuỗi toàn chữ số mới thành số. Ô trống hoặc không hợp lệ thành `null` (`toCount` trong [app.ts](../../services/analyst-api/src/app.ts)), vì `Number('')` và `Number(' ')` đều bằng 0 và sẽ báo sai là không có người dùng nào.
-- Mọi `?` trong SQL phải so sánh với chuỗi, vì mỗi giá trị bind được gửi dưới dạng literal có nháy đơn. Một placeholder số sẽ không khớp kiểu. Ghi chú này nằm trong `MetricDefinition` ở [queries.ts](../../services/analyst-api/src/queries.ts).
-- Mỗi API call tới Athena có deadline riêng (`callTimeoutMs`, mặc định 5 s) qua `AbortSignal`. Timeout tổng của query chỉ được kiểm tra giữa các lần poll, nên không có deadline riêng thì một call treo có thể vượt xa ngân sách. Khi một lần poll trạng thái lỗi hoặc bị abort, runner vẫn gọi `StopQueryExecution` trước khi trả lỗi, vì query có thể vẫn đang chạy.
-- Mọi route metric yêu cầu bearer token ([ADR 0011](0011-analyst-api-bearer-token.md)).
-- Mọi query đều lọc `app_id` và `dt` để Athena chỉ đọc prefix cần thiết.
-- Khoảng ngày tối đa 365 ngày, kiểm tra trong [app.ts](../../services/analyst-api/src/app.ts).
+- Each metric is an entry in `METRICS` in [queries.ts](../../services/analyst-api/src/queries.ts), with an `id`, `description`, `maxRows`, and a `sql` function.
+- Clients only send `metricId`, `app_id`, and a date range. Values are bound through Athena's `ExecutionParameters`. Athena replaces each `?` with a SQL expression, so every string must be wrapped in single quotes, with any `'` inside doubled (`toAthenaParameter` in [athena.ts](../../services/analyst-api/src/athena.ts)). Before the 2026-12-10 patch, this step was missing, so every real query failed.
+- Count columns (`numeric` in `METRICS`) are converted to numbers in the response. Clients do not have to parse strings. Only strings made entirely of digits become numbers. Empty or invalid cells become `null` (`toCount` in [app.ts](../../services/analyst-api/src/app.ts)), because `Number('')` and `Number(' ')` both return 0, which would falsely report that there are no users.
+- Every `?` in the SQL must be compared against a string, because each bound value is sent as a single-quoted literal. A numeric placeholder would not match the type. This note lives in `MetricDefinition` in [queries.ts](../../services/analyst-api/src/queries.ts).
+- Each Athena API call has its own deadline (`callTimeoutMs`, default 5 s), enforced through an `AbortSignal`. The query's overall timeout is only checked between polls, so without a per-call deadline a hung call could blow well past the budget. When a status poll errors or is aborted, the runner still calls `StopQueryExecution` before returning the error, because the query may still be running.
+- Every metric route requires a bearer token ([ADR 0011](0011-analyst-api-bearer-token.md)).
+- Every query filters on `app_id` and `dt` so Athena reads only the prefixes it needs.
+- The date range is capped at 365 days, checked in [app.ts](../../services/analyst-api/src/app.ts).
 
-## Phương án đã cân nhắc
+## Options considered
 
-| Phương án | Ưu | Nhược | Next Action |
+| Option | Pros | Cons | Next Action |
 |---|---|---|---|
-| Client gửi SQL | Linh hoạt nhất | Rủi ro quét toàn bộ lake, SQL injection, lộ cột | Không bao giờ |
-| Query builder từ JSON | Linh hoạt có kiểm soát | Phải viết và test bộ builder. Dễ mở rộng thành SQL nửa vời. | Không chọn ở giai đoạn này |
-| Danh mục cố định (đã chọn) | Mỗi SQL được review trong PR. Chi phí biết trước. | Thêm metric phải sửa code và deploy | Giữ |
+| Clients send SQL | Most flexible | Risk of full-lake scans, SQL injection, exposed columns | Never |
+| Query builder from JSON | Controlled flexibility | The builder itself must be written and tested. Easy to grow into half-baked SQL. | Not chosen at this stage |
+| Fixed catalog (chosen) | Every SQL is reviewed in a PR. Cost is known in advance. | Adding a metric means changing code and deploying | Keep |
 
-## Hệ quả
+## Consequences
 
-- Thêm metric mới là một thay đổi có review. Điều này là chủ đích.
-- Analyst bằng ngôn ngữ tự nhiên (text-to-SQL với Bedrock) chưa được xây dựng. Nếu làm, nó phải đi qua cùng danh mục hoặc một lớp validate riêng.
-- Metric đếm event dùng `COUNT(DISTINCT event_id)` để khử trùng khi đọc. Quy tắc này và phần còn lại của rủi ro trùng nằm trong [ADR 0008](0008-downstream-dedupe-and-partition-time.md).
+- Adding a new metric is a reviewed change. This is intentional.
+- Natural-language querying (text-to-SQL with Bedrock) is not built yet. If it is built, it must go through the same catalog or through its own validation layer.
+- Event count metrics use `COUNT(DISTINCT event_id)` to deduplicate at read time. This rule and the rest of the duplication risk are covered in [ADR 0008](0008-downstream-dedupe-and-partition-time.md).

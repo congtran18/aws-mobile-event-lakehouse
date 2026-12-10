@@ -1,64 +1,64 @@
-# Runbook: rollback analyst-api qua Argo CD
+# Runbook: roll back analyst-api through Argo CD
 
-> **Trạng thái:** Quy trình dự kiến. Chưa diễn tập trên cluster thật. Repo chưa được deploy.
+> **Status:** Expected procedure. Not yet rehearsed on a real cluster. The repo has not been deployed.
 
-## Nguyên tắc
+## Principle
 
-Rollback bằng `git revert`, không sửa trực tiếp trong cluster. Lý do:
+Roll back with `git revert`, not by editing the cluster directly. Reasons:
 
-- Dev và sandbox bật `selfHeal: true`. Mọi chỉnh sửa tay bằng `kubectl` sẽ bị Argo CD ghi đè về trạng thái trong git.
-- Git luôn phản ánh trạng thái đang chạy. Lần sau không ai bị bất ngờ khi sync.
-- `argocd app rollback` đưa cluster về một revision trong lịch sử, nhưng git vẫn giữ commit lỗi. Với auto-sync bật, thao tác này có thể bị từ chối hoặc bị đảo lại. Chưa kiểm chứng hành vi này trong phiên này, nên không dùng làm đường chính.
+- Dev and sandbox have `selfHeal: true`. Any manual `kubectl` change gets overwritten by Argo CD back to the state in git.
+- Git always reflects what is running, so nobody is surprised on the next sync.
+- `argocd app rollback` moves the cluster back to a revision in history, but git still keeps the bad commit. With auto-sync enabled, this operation may be rejected or reverted. This behavior has not been verified in this session, so it is not the primary path.
 
-## Điều kiện tiên quyết
+## Prerequisites
 
-Argo CD đọc manifest từ git remote. Repo này nằm tại `https://github.com/congtran18/aws-mobile-event-lakehouse` (private). URL được khai báo trong `infra/lib/config.ts` (`GITOPS_REPO_URL`) và trong các file `deploy/envs/*/*.application.yaml`. Nếu repo là private, Argo CD cần một credential đọc repo (deploy key hoặc GitHub App) được khai báo trong cluster. Repo này chưa cấu hình credential đó, nên Argo CD chưa đọc được repo cho tới khi làm bước này.
+Argo CD reads manifests from the git remote. This repo lives at `https://github.com/congtran18/aws-mobile-event-lakehouse` and is public. The URL is declared in `infra/lib/config.ts` (`GITOPS_REPO_URL`) and in the `deploy/envs/*/*.application.yaml` files. Argo CD can read a public repo without credentials, so no read credential is needed. If the repo is made private again, Argo CD needs a read credential (a deploy key or a GitHub App) declared in the cluster before it can sync.
 
-## Các bước
+## Steps
 
-1. **Tìm commit gây lỗi.**
+1. **Find the bad commit.**
 
    ```bash
    git log --oneline -- deploy/envs/<stage>/analyst-api.values.yaml charts/analyst-api
    ```
 
-2. **Revert commit đó.** Không dùng `git reset` và không force push.
+2. **Revert that commit.** Do not use `git reset` and do not force push.
 
    ```bash
    git revert <sha>
    git push
    ```
 
-3. **Đưa về trạng thái đúng theo môi trường.**
-   - **Sandbox và dev:** Argo CD tự sync sau khi có commit mới. Theo dõi trong UI hoặc:
+3. **Bring the environment to the correct state.**
+   - **Sandbox and dev:** Argo CD syncs automatically after the new commit. Watch it in the UI or with:
 
      ```bash
      argocd app get analyst-api-<stage>
      ```
 
-   - **Prod:** sync thủ công. Mở Argo CD UI, xem diff giữa revision đã revert và cluster, rồi bấm Sync.
+   - **Prod:** sync manually. Open the Argo CD UI, review the diff between the reverted revision and the cluster, then click Sync.
 
-4. **Xác nhận.**
+4. **Verify.**
 
    ```bash
    kubectl -n analytics rollout status deploy/analyst-api
    kubectl -n analytics get pods -l app.kubernetes.io/name=analyst-api
    ```
 
-   Gọi `/readyz` qua port-forward hoặc từ pod có NetworkPolicy cho phép. Kỳ vọng: 200.
+   Call `/readyz` through a port-forward, or from a pod that a NetworkPolicy allows. Expected result: 200.
 
-## Lưu ý theo cấu hình hiện tại
+## Notes for the current configuration
 
-- **Tên Application** theo môi trường: `analyst-api-<stage>`, `kyverno-<stage>`, `policies-<stage>`. Ví dụ: `argocd app get analyst-api-sandbox`.
-- **Root Application** chỉ đọc file khớp `*.application.yaml` (xem [ADR 0010](../adr/0010-gitops-appprojects-and-root-scope.md)). Đổi `analyst-api.values.yaml` không tạo Application mới. Values được Application đọc qua `$values` của chính nó.
-- **Kyverno và policy** nằm trong AppProject `cluster-addons`, có quyền cluster-scoped. Rollback chúng bằng revert commit trên `kyverno.application.yaml` hoặc `policies.application.yaml`.
-- **Sandbox và dev** bật `selfHeal` cho `policies-<stage>`, nên sửa `ClusterPolicy` bằng `kubectl` sẽ bị ghi đè. **Prod** không tự sync Kyverno và policy. Commit revert chỉ có tác dụng sau khi có người bấm Sync.
-- **Root Application** có `prune: false`. Xóa một file Application khỏi git không làm xóa workload đang chạy. Nếu cần gỡ hẳn, phải xóa thủ công và có kế hoạch.
-- **Prod analyst-api** không tự sync. Commit revert không có tác dụng cho đến khi có người bấm Sync.
-- **Image tag:** rollback chart không đổi image nếu commit lỗi chỉ đổi image. Revert đúng commit đã đổi `image.tag` trong values của môi trường đó.
+- **Application names** per environment: `analyst-api-<stage>`, `kyverno-<stage>`, `policies-<stage>`. Example: `argocd app get analyst-api-sandbox`.
+- **The root Application** only reads files matching `*.application.yaml` (see [ADR 0010](../adr/0010-gitops-appprojects-and-root-scope.md)). Changing `analyst-api.values.yaml` does not create a new Application. The Application reads the values through its own `$values`.
+- **Kyverno and policies** live in the `cluster-addons` AppProject, which has cluster-scoped permissions. Roll them back by reverting the commit on `kyverno.application.yaml` or `policies.application.yaml`.
+- **Sandbox and dev** have `selfHeal` enabled for `policies-<stage>`, so editing a `ClusterPolicy` with `kubectl` gets overwritten. **Prod** does not auto-sync Kyverno or policies. The revert commit only takes effect after someone clicks Sync.
+- **The root Application** has `prune: false`. Deleting an Application file from git does not delete the running workload. To remove it fully, delete it manually and plan the change.
+- **Prod analyst-api** does not auto-sync. The revert commit has no effect until someone clicks Sync.
+- **Image tag:** rolling back the chart does not change the image if the bad commit only changed the image. Revert the exact commit that changed `image.tag` in that environment's values.
 
-## Tiêu chí dừng
+## Stop criteria
 
-- Pod đang chạy đúng image tag đã kỳ vọng.
-- `rollout status` báo thành công.
-- Argo CD hiển thị `Synced` và `Healthy`.
+- The running pods use the expected image tag.
+- `rollout status` reports success.
+- Argo CD shows `Synced` and `Healthy`.

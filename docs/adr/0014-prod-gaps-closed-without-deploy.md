@@ -1,57 +1,57 @@
-# ADR 0014: Bổ sung những phần còn thiếu so với prod, không deploy
+# ADR 0014: Close the gaps with prod without deploying
 
-- **Trạng thái:** Accepted (đề xuất của người viết code, chưa được người dùng xác nhận)
-- **Ngày:** 2026-12-10
+- **Status:** Accepted (proposed by the author of this code, not yet confirmed by the user)
+- **Date:** 2026-12-10
 
-## Bối cảnh
+## Context
 
-Người dùng không deploy lên AWS. Yêu cầu là chỉ bổ sung những gì thật sự cần để repo giống một hệ thống prod, và phải kiểm chứng được ở local bằng test hoặc synth. Ba thiếu sót lớn nhất đã nêu trước đó là: không có client SDK, không có đối soát dữ liệu, và WebACL không có rule SQL injection nào đang chạy.
+The user is not deploying to AWS. The requirement is to add only what is truly needed to make the repo resemble a production system, and to verify it locally through tests or synth. The three biggest gaps raised earlier were: no client SDK, no data reconciliation, and no SQL injection rule actually running in the WebACL.
 
-## Quyết định
+## Decision
 
-**1. WAF có rule SQL injection, ở chế độ count.** Thêm `AWSManagedRulesSQLiRuleSet` vào WebACL với `overrideAction: count` và priority 2. Tên group và mức 200 WCU đã đối chiếu với tài liệu AWS. `SQLi_BODY` nằm trong group này, không nằm trong Common Rule Set như ADR 0013 bản nháp đã ghi sai. Chuyển sang block chỉ làm sau khi đọc metric đếm. Chi tiết ở [ingest-stack.ts](../../infra/lib/stacks/ingest-stack.ts).
+**1. The WAF gets a SQL injection rule, in count mode.** Add `AWSManagedRulesSQLiRuleSet` to the WebACL with `overrideAction: count` and priority 2. The group name and the 200 WCU figure were checked against AWS documentation. `SQLi_BODY` lives in this group, not in the Common Rule Set as the draft of ADR 0013 wrongly said. Switching to block happens only after the count metrics have been read. Details in [ingest-stack.ts](../../infra/lib/stacks/ingest-stack.ts).
 
-**2. Rate limit trả 429, không trả 403.** Action của `RateLimitPerIp` là block với `customResponse` mã 429. Mặc định của WAF là 403. Client SDK retry 429 nhưng bỏ mọi 4xx khác, nên nếu trả 403 thì client sẽ vứt event đúng lúc đang bị giới hạn. Ngưỡng 2000 request mỗi 5 phút mỗi IP chưa đo trên traffic mobile. Carrier-grade NAT có thể gom nhiều điện thoại sau một IP.
+**2. Rate limiting returns 429, not 403.** The action of `RateLimitPerIp` is block with a `customResponse` of status 429. The WAF default is 403. The client SDK retries 429 but drops every other 4xx, so with a 403 the client would discard events exactly when it is being rate-limited. The threshold of 2000 requests per 5 minutes per IP has not been measured on mobile traffic. Carrier-grade NAT can put many phones behind one IP.
 
-**3. Email nhận alarm là cấu hình tùy chọn.** `StageConfig.ingest.alarmEmail` mặc định không có. Khi có, stack tạo một SNS email subscription. Repo không tự đặt địa chỉ nào, vì một địa chỉ mặc định sẽ gửi alarm đi sai chỗ. Người nhận phải bấm link xác nhận AWS gửi, nếu không alarm vẫn không tới.
+**3. The alarm email is optional configuration.** `StageConfig.ingest.alarmEmail` has no default. When it is set, the stack creates an SNS email subscription. The repo does not set any address itself, because a default address would send alarms to the wrong place. The recipient must click the confirmation link AWS sends, otherwise alarms still will not arrive.
 
-**4. Client SDK tham chiếu trong `packages/client-sdk`.** SDK làm các việc mà client thật phải làm:
-- Kiểm tra event bằng chính schema trong `@mel/event-contract` và giới hạn 16 KiB theo UTF-8 (`serializedEventBytes`, cùng cách server đo) trước khi đưa vào hàng đợi. Event sai bị báo cáo và không làm hỏng batch.
-- Giữ `event_id` không đổi qua mọi lần retry, để lake khử trùng được.
-- Retry khi gặp 408, 429, 5xx, lỗi mạng hoặc timeout, với backoff có jitter. Nếu server gửi `Retry-After` thì chờ ít nhất bằng giá trị đó. Khi hết số lần thử, event **vẫn nằm trong hàng đợi** và được gửi ở lần flush sau. Lỗi tạm thời không được tính là mất dữ liệu.
-- Gặp 413 (batch quá lớn) hoặc 422 (một event không qua validation): chia đôi batch để cô lập event lỗi. Chỉ event bị từ chối khi đứng một mình mới bị bỏ. Nếu nửa trái gặp lỗi tạm thời, nửa phải không được gửi và giữ lại trong hàng đợi. Chi phí là khoảng hai request thêm cho mỗi event lỗi, bị chặn trên bởi kích thước batch.
-- Gặp 4xx khác (400, 403, 404 và tương tự): bỏ cả batch và báo cáo số event bị bỏ với lý do `rejected`. Các mã này mô tả request, không mô tả một event, nên chia đôi chỉ nhân số request. Ví dụ, nếu route sai và trả 404 cho cả batch 100 event, chia đôi sẽ tốn gần 200 request rồi vẫn bỏ hết.
-- Hàng đợi có giới hạn `maxQueued` (mặc định 10 000). Khi đầy, chỉ bỏ event đang chờ cũ nhất, không bỏ event đang gửi. Nếu toàn bộ hàng đợi đang gửi thì từ chối event mới. Mỗi lần bỏ đều báo cáo `queue_full`.
-- Mỗi request có timeout. Timeout được xử lý như lỗi tạm thời.
-- Chỉ một lần flush chạy tại một thời điểm. Gọi `flush()` khi đang chạy sẽ nhận cùng promise, không nhận 0 sớm.
-- Xóa event đã gửi theo tham chiếu object, không theo `event_id`. Một hàm sinh id trùng không thể làm xóa nhầm event.
-- Callback báo cáo lỗi bị ném ra không làm hỏng hàng đợi.
+**4. A reference client SDK in `packages/client-sdk`.** The SDK does the work a real client has to do:
+- Validates events with the schema from `@mel/event-contract` and the 16 KiB UTF-8 limit (`serializedEventBytes`, measured the same way the server measures it) before queuing. Invalid events are reported and do not break the batch.
+- Keeps `event_id` unchanged across every retry, so the lake can deduplicate.
+- Retries on 408, 429, 5xx, network errors, and timeouts, with jittered backoff. If the server sends `Retry-After`, it waits at least that long. When attempts run out, the event **stays in the queue** and is sent on the next flush. A transient error is not counted as data loss.
+- On 413 (batch too large) or 422 (one event failed validation): splits the batch in half to isolate the bad event. Only an event that is rejected while alone is dropped. If the left half hits a transient error, the right half is not sent and stays in the queue. The cost is about two extra requests per bad event, bounded by the batch size.
+- On other 4xx (400, 403, 404, and similar): drops the whole batch and reports the number of dropped events with reason `rejected`. These codes describe the request, not one event, so splitting would only multiply the request count. For example, if a wrong route returns 404 for a batch of 100 events, splitting would cost nearly 200 requests and still drop everything.
+- The queue has a `maxQueued` limit (default 10,000). When it is full, only the oldest waiting event is dropped, never one that is being sent. If the entire queue is in flight, the new event is rejected. Every drop is reported as `queue_full`.
+- Each request has a timeout. A timeout is handled like a transient error.
+- Only one flush runs at a time. Calling `flush()` while one is running gets the same promise, not an early 0.
+- Sent events are removed by object reference, not by `event_id`. An id generator that produces duplicates cannot cause the wrong event to be removed.
+- An error-reporting callback that throws does not corrupt the queue.
 
-Các lý do báo cáo là `invalid`, `queue_full` và `rejected`. Không còn `retries_exhausted`, vì event không bị bỏ khi hết lượt thử.
+The reported reasons are `invalid`, `queue_full`, and `rejected`. `retries_exhausted` no longer exists, because events are not dropped when retry attempts run out.
 
-**5. Đối soát là hàm thuần `findLoss`.** Hàm so số event đã nhận với số event trong lake theo app và ngày. Chỉ báo thiếu hụt vượt 0,1%. Lake thừa số lượng do retry at-least-once không được tính là mất, vì query đã khử trùng theo [ADR 0008](0008-downstream-dedupe-and-partition-time.md). Phía gọi phải truyền `landed` là `COUNT(DISTINCT event_id)` theo app và ngày, không dùng số dòng thô. Số dòng thô gồm cả bản trùng từ retry, và bản trùng có thể bù cho event thiếu, khiến một lần mất dữ liệu hiện thành 0. Test "hides a loss behind retry duplicates" trong [reconcile.test.ts](../../packages/event-contract/test/reconcile.test.ts) chứng minh điều này. Chi tiết ở [reconcile.ts](../../packages/event-contract/src/reconcile.ts).
+**5. Reconciliation is a pure function, `findLoss`.** It compares the number of events accepted with the number in the lake, per app and per day. Only shortfalls above 0.1% are reported. A surplus in the lake, caused by at-least-once retry duplicates, is not counted as loss, because queries deduplicate per [ADR 0008](0008-downstream-dedupe-and-partition-time.md). The caller must pass `landed` as `COUNT(DISTINCT event_id)` per app and day, not the raw row count. Raw rows include retry duplicates, and duplicates can make up for missing events, so a real loss would show up as 0. The test "hides a loss behind retry duplicates" in [reconcile.test.ts](../../packages/event-contract/test/reconcile.test.ts) proves this. Details in [reconcile.ts](../../packages/event-contract/src/reconcile.ts).
 
-**6. Rà soát lần cuối trên analyst-api.**
-- `StartQueryExecution` gửi `ClientRequestToken` là một UUID mới cho mỗi lần chạy. SDK retry lời gọi bị throttle với cùng body và cùng token. Tài liệu SDK xác nhận token là khóa idempotency, nên Athena trả cùng execution thay vì tạo execution thứ hai. Tài liệu không quy định độ dài token, và độ dài 36 ký tự chưa được kiểm chứng trên AWS thật.
-- `ConcurrencyLimit.release()` ném `RangeError` khi không có acquire tương ứng, thay vì clamp về 0. Clamp sẽ che lỗi release kép. Khi đó đếm `active` nhỏ hơn số query đang chạy thật, và pod vượt cap mà không ai biết.
+**6. Final review of analyst-api.**
+- `StartQueryExecution` sends a `ClientRequestToken` that is a new UUID for each run. The SDK retries a throttled call with the same body and the same token. The SDK docs confirm the token is an idempotency key, so Athena returns the same execution instead of creating a second one. The docs do not specify a token length, and the 36-character length has not been verified against real AWS.
+- `ConcurrencyLimit.release()` throws a `RangeError` when there is no matching acquire, instead of clamping to 0. A clamp would hide a double release. The `active` count would then be lower than the number of queries actually running, and the pod would exceed its cap without anyone knowing.
 
-## Phương án đã cân nhắc và chưa làm
+## Alternatives considered and not implemented
 
-| Hạng mục | Lý do chưa làm | Next Action |
+| Item | Reason not implemented | Next Action |
 |---|---|---|
-| Token theo client hoặc OIDC | ADR 0011 đã đặt trigger là khi có nhiều đội gọi. Hiện một đội. | Làm khi trigger xảy ra |
-| Quét image bằng Trivy trong CI | Cần ghim action bằng SHA đã kiểm chứng. Chưa xác minh được. | Ghim SHA rồi thêm vào CI |
-| Job đối soát chạy hàng ngày | Cần ingest phát số accepted theo app và ngày, và cần AWS để kiểm chứng. Hiện chỉ có hàm thuần. | Thêm metric accepted theo app, rồi viết job lập lịch |
-| Hàng đợi bền vững trên thiết bị | Phụ thuộc nền tảng của app (SQLite, Core Data, và tương tự). SDK hiện chỉ giữ trong bộ nhớ. | Quyết định khi tích hợp app thật |
-| Chặn SQL injection ở edge | Cần đọc metric đếm trước. Chặn sớm có thể chặn event hợp lệ. | Đọc metric hai tuần, rồi chuyển sang block |
+| Per-client tokens or OIDC | ADR 0011 set the trigger as multiple calling teams. Today there is one team. | Do it when the trigger fires |
+| Trivy image scanning in CI | Needs the action pinned to a verified SHA. Could not verify it yet. | Pin the SHA, then add it to CI |
+| Daily reconciliation job | Needs ingest to emit accepted counts per app and day, and needs AWS to verify. Only the pure function exists today. | Add an accepted-events metric per app, then write the scheduled job |
+| Durable on-device queue | Depends on the app's platform (SQLite, Core Data, and so on). The SDK currently keeps the queue in memory only. | Decide during real app integration |
+| Blocking SQL injection at the edge | Needs the count metrics read first. Early blocking could drop valid events. | Read the metrics for two weeks, then switch to block |
 
-## Hệ quả và rủi ro còn lại
+## Consequences and remaining risks
 
-- **Client SDK chưa được tích hợp vào app thật.** Test dùng `fetch` giả. Hàng đợi chỉ ở bộ nhớ, nên app bị đóng khi còn event chưa gửi thì mất các event đó. **Next Action:** tích hợp vào một app thật và quyết định lưu hàng đợi bền vững.
-- **Hàng đợi giữ event lâu khi server lỗi kéo dài.** Hàng đợi trong bộ nhớ đầy tới `maxQueued`, rồi bắt đầu bỏ event chờ cũ nhất và báo cáo `queue_full`. Giới hạn 10 000 event là giá trị chọn để có mặc định, chưa đo theo lượng event thật của app. **Next Action:** đặt `maxQueued` theo số event một phiên tạo ra khi offline.
-- **Đối soát chưa được nối vào đâu.** Hàm đã có test, nhưng chưa có nguồn số accepted theo app và ngày, cũng chưa có job chạy. **Next Action:** làm theo bảng trên.
-- **Rule SQLi ở chế độ count** nghĩa là payload khớp vẫn đi tới Lambda. Lambda validate schema, và không có đường SQL injection từ ingest vào Athena. Rủi ro còn lại là payload SQL đi vào lake như dữ liệu thường.
-- **Ngưỡng rate limit 2000 mỗi 5 phút mỗi IP chưa đo.** NAT hoặc carrier có thể gom nhiều người dùng hợp lệ sau một IP, và họ sẽ nhận 429. **Next Action:** sau khi deploy, đếm request bị 429 trong metric WAF và chỉnh ngưỡng theo số liệu.
-- **Email alarm chưa có địa chỉ nào.** Khi có, người nhận phải xác nhận link của AWS trước.
-- **Nhánh của `queue.ts` đạt 100% sau khi viết lại.** Các dòng 71, 101 và 156 trong ghi chú trước đây thuộc phiên bản cũ của file, không còn áp dụng.
-- **Chưa kiểm chứng trên AWS**: rule SQLi, email subscription, response 429 của WAF, và độ dài `ClientRequestToken` chỉ được kiểm bằng synth, template hoặc tài liệu SDK. Chưa có deploy nào xác nhận hành vi thật.
+- **The client SDK is not integrated into a real app.** Tests use a fake `fetch`. The queue lives only in memory, so if the app closes with unsent events, those events are lost. **Next Action:** integrate it into one real app and decide on durable queue storage.
+- **The queue holds events for a long time during a prolonged server failure.** The in-memory queue fills to `maxQueued`, then starts dropping the oldest waiting events and reports `queue_full`. The 10,000-event limit was chosen as a default and has not been sized against real event volume per app. **Next Action:** set `maxQueued` based on how many events one session generates while offline.
+- **Reconciliation is not wired in anywhere.** The function has tests, but there is no source of accepted counts per app and day, and no job runs it. **Next Action:** follow the table above.
+- **The SQLi rule in count mode** means matching payloads still reach Lambda. Lambda validates the schema, and there is no SQL injection path from ingest into Athena. The remaining risk is SQL payloads entering the lake as ordinary data.
+- **The rate limit threshold of 2000 per 5 minutes per IP has not been measured.** NAT or carrier networks may put several legitimate users behind one IP, and they will get 429. **Next Action:** after deploy, count the 429 responses in the WAF metrics and tune the threshold based on those numbers.
+- **No alarm email address is set.** When one is configured, the recipient must confirm the AWS link first.
+- **Branch coverage of `queue.ts` is 100% after the rewrite.** The lines 71, 101, and 156 in the earlier notes belonged to the old version of the file, so they no longer apply.
+- **Not verified on AWS:** the SQLi rule, the email subscription, WAF's 429 response, and the `ClientRequestToken` length were only checked through synth, templates, or SDK documentation. No deploy has confirmed the actual behavior.

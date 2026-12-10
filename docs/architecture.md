@@ -1,71 +1,71 @@
-# Kiến trúc
+# Architecture
 
-Tài liệu này mô tả kiến trúc **đã được viết trong code**. Mọi chỗ chưa kiểm chứng trên AWS được đánh dấu rõ. Lý do của từng quyết định nằm trong [docs/adr/](adr/).
+This document describes the architecture **as it is written in code**. Anything not yet verified on AWS is marked clearly. The reasoning behind each decision is in [docs/adr/](adr/).
 
-## 1. Luồng dữ liệu
+## 1. Data flow
 
 ```mermaid
 flowchart LR
   app[Mobile app] -->|POST /v1/events<br/>POST /v1/events/batch| apigw[API Gateway REST]
   apigw --> waf[WAFv2: managed rules + rate limit per IP]
   waf --> lambda[Lambda ingest<br/>arm64, Node 26]
-  lambda -->|PutRecordBatch| fh[Firehose<br/>tách record, partition theo app_id]
+  lambda -->|PutRecordBatch| fh[Firehose<br/>split records, partition by app_id]
   fh -->|events/app_id=…/dt=…/| s3[(S3 lake<br/>JSON lines, SSE-KMS)]
-  fh -.->|lỗi giao hàng| errs[(S3 errors/)]
+  fh -.->|delivery error| errs[(S3 errors/)]
   s3 --- glue[Glue catalog<br/>partition projection]
-  analyst[analyst-api<br/>Fastify trên EKS] -->|StartQueryExecution| athena[Athena workgroup<br/>bytes-scanned cutoff]
+  analyst[analyst-api<br/>Fastify on EKS] -->|StartQueryExecution| athena[Athena workgroup<br/>bytes-scanned cutoff]
   athena --> glue
   athena --> s3
-  athena -->|kết quả| results[(S3 results<br/>SSE-KMS)]
-  analyst -->|GET /v1/apps/:id/metrics/:metric| client[Client nội bộ]
+  athena -->|results| results[(S3 results<br/>SSE-KMS)]
+  analyst -->|GET /v1/apps/:id/metrics/:metric| client[Internal client]
 ```
 
-Hai nhánh tách biệt:
+There are two separate branches:
 
-- **Ingest (serverless):** không có server để vận hành. Lambda validate, enrich, đóng gói rồi gọi `PutRecordBatch`, kể cả với một event. Firehose tách record nhiều dòng JSON trước khi partition. Không ghi trực tiếp vào S3.
-- **Query (EKS):** API dài hạn. Mọi truy vấn đi qua danh mục metric trong [queries.ts](../services/analyst-api/src/queries.ts). Client không gửi SQL.
+- **Ingest (serverless):** there are no servers to operate. Lambda validates, enriches, and packs events, then calls `PutRecordBatch`, even for a single event. Firehose splits records that contain multiple JSON lines before partitioning. Nothing writes directly to S3.
+- **Query (EKS):** a long-running API. Every query goes through the metric catalog in [queries.ts](../services/analyst-api/src/queries.ts). Clients do not send SQL.
 
-## 2. Thành phần
+## 2. Components
 
-| Thành phần | Vai trò | Code |
+| Component | Role | Code |
 |---|---|---|
-| Event contract | Schema Zod chung. `strictObject`, `schema_version` là literal `1`, giới hạn 16 KiB và 50 property. Batch tối đa 100 event. | [event.ts](../packages/event-contract/src/event.ts) |
-| Lake schema | Danh sách cột và partition của bảng lake. Glue và analyst-api cùng đọc từ đây. | [lake.ts](../packages/event-contract/src/lake.ts) |
-| Ingest handler | Route `POST /v1/events` (một event) và `POST /v1/events/batch` (tối đa 100 event). Validate, thêm `received_at` và `ingest_version` ở server, map lỗi sang HTTP. | [handler.ts](../services/ingest/src/handler.ts) |
-| Đóng gói record | Ghép JSON lines vào record tối đa 900 KiB (dưới giới hạn 1000 KiB). Chia nhóm cho `PutRecordBatch`: tối đa 500 record và 4 MiB mỗi lần gọi. | [records.ts](../services/ingest/src/records.ts), [limits.ts](../services/ingest/src/limits.ts) |
-| Sink | Interface `EventSink`, implementation Firehose. Chỉ gửi lại record bị từ chối, tối đa 3 lần, pause nhân đôi từ 100 ms. Hết lượt thì ném `SinkWriteError`. | [sink.ts](../services/ingest/src/sink.ts) |
-| Firehose | Xử lý theo thứ tự: `RecordDeAggregation` (JSON), `MetadataExtraction` (JQ lấy `app_id`), `AppendDelimiterToRecord`. Dynamic partitioning theo `app_id`, prefix theo `dt`, SSE-KMS, GZIP. Thiếu bước tách record thì dữ liệu ghi xuống hỏng. | [data-stack.ts](../infra/lib/stacks/data-stack.ts) |
-| Glue table | Partition projection: `app_id` được inject, `dt` là date. Không cần crawler. Dòng JSON hỏng thành NULL (`ignore.malformed.json`), không làm hỏng query. Cột lấy từ `LAKE_COLUMNS`. | [data-stack.ts](../infra/lib/stacks/data-stack.ts), [lake.ts](../packages/event-contract/src/lake.ts) |
-| Metric catalog | Hai metric, mỗi metric có `LIMIT` cứng và chỉ nhận giá trị qua tham số bind. `event_counts` dùng `COUNT(DISTINCT event_id)`. | [queries.ts](../services/analyst-api/src/queries.ts) |
-| Athena runner | Start, poll với backoff nhân đôi từ 250 ms, trần 2 s. `StopQueryExecution` khi hết deadline. Tham số được bọc thành SQL literal (dấu nháy đơn, `'` thành `''`), vì Athena thay `?` bằng biểu thức SQL. Lỗi SDK được bọc thành lỗi có tên, không kèm SQL. Nếu `StopQueryExecution` lỗi, báo qua `onStopFailure` thay vì nuốt. | [athena.ts](../services/analyst-api/src/athena.ts) |
-| Client SDK (tham chiếu) | Kiểm tra event bằng contract và giới hạn 16 KiB, hàng đợi có giới hạn, `event_id` giữ nguyên qua retry. Retry 408, 429, 5xx, lỗi mạng và timeout với backoff có jitter, tôn trọng `Retry-After`. Hết lượt retry thì event giữ lại trong hàng đợi. Gặp 413 hoặc 422 thì chia đôi batch để cô lập event lỗi, chỉ bỏ event bị từ chối đứng một mình. Các 4xx khác bỏ cả batch và báo cáo. Hàng đợi chỉ ở bộ nhớ. | [client-sdk](../packages/client-sdk/src/queue.ts) |
-| Đối soát | `findLoss` so số accepted với số trong lake theo app và ngày. Chỉ báo thiếu hụt vượt 0,1%. Lake thừa do retry không tính là mất. Phía gọi phải truyền `landed` là `COUNT(DISTINCT event_id)`. Chưa có job lập lịch. | [reconcile.ts](../packages/event-contract/src/reconcile.ts) |
-| analyst-api | Fastify. `/healthz`, `/readyz` không cần token. Route metric yêu cầu `Authorization: Bearer`, fail closed ([ADR 0011](adr/0011-analyst-api-bearer-token.md)). Cột đếm trả về số nguyên, ô không hợp lệ thành `null`. Vượt `ATHENA_MAX_CONCURRENCY` (mặc định 2 mỗi pod) thì trả 503 `busy` với `retry-after: 1`, không xếp hàng ([ADR 0013](adr/0013-time-budgets-concurrency-waf-and-alarm-key.md)). Lỗi map: 400 tham số sai, 404 metric lạ, 500 lỗi không lường trước, 502 Athena lỗi, 504 timeout. | [app.ts](../services/analyst-api/src/app.ts) |
-| EKS platform | Cluster private endpoint, Kubernetes 1.36, nodegroup hệ thống, Pod Identity. | [platform-stack.ts](../infra/lib/stacks/platform-stack.ts) |
-| Helm chart | Deployment hardening, HPA, PDB, NetworkPolicy, Service. Ingress tắt mặc định. Grace period 60 s. Token lấy từ Secret qua `secretKeyRef`. NetworkPolicy cho egress DNS, HTTPS tới AWS trừ IMDS, và Pod Identity agent ở `169.254.170.23:80`. | [charts/analyst-api](../charts/analyst-api/) |
-| Argo CD | Pull-based GitOps. Root Application trỏ tới `deploy/envs/<stage>`. Hai AppProject: `platform` cho analyst-api, `cluster-addons` cho Kyverno. | [deploy/envs](../deploy/envs/), [gitops.ts](../infra/lib/gitops.ts) |
-| Kyverno | Policy ở chế độ `Audit`: tag không phải `latest`, có requests và limits, chỉ dùng registry ECR. Áp dụng cho `initContainers`, và `ephemeralContainers` khi kiểm tra image. | [policies/kyverno](../policies/kyverno/) |
-| Cảnh báo | Bốn alarm CloudWatch: Lambda `Errors`, Lambda `Throttles`, API `5XXError`, Firehose `DeliveryToS3.Success`. Gửi tới SNS topic mã hóa bằng CMK riêng (`IngestAlarmKey`), chỉ CloudWatch trong account này được publish. Có subscriber email nếu stage cấu hình `alarmEmail` (mặc định không có). Xem [ADR 0013](adr/0013-time-budgets-concurrency-waf-and-alarm-key.md). | [ingest-stack.ts](../infra/lib/stacks/ingest-stack.ts) |
+| Event contract | Shared Zod schema. `strictObject`, `schema_version` is the literal `1`, with a 16 KiB limit and 50 properties. A batch holds at most 100 events. | [event.ts](../packages/event-contract/src/event.ts) |
+| Lake schema | Column and partition list for the lake table. Glue and analyst-api both read from here. | [lake.ts](../packages/event-contract/src/lake.ts) |
+| Ingest handler | Routes `POST /v1/events` (one event) and `POST /v1/events/batch` (up to 100 events). Validates, adds `received_at` and `ingest_version` on the server, maps errors to HTTP. | [handler.ts](../services/ingest/src/handler.ts) |
+| Record packing | Packs JSON lines into records of at most 900 KiB (below the 1000 KiB limit). Groups records for `PutRecordBatch`: at most 500 records and 4 MiB per call. | [records.ts](../services/ingest/src/records.ts), [limits.ts](../services/ingest/src/limits.ts) |
+| Sink | `EventSink` interface, with a Firehose implementation. Only rejected records are resent, at most 3 times, with the pause doubling starting from 100 ms. When retries run out, it throws `SinkWriteError`. | [sink.ts](../services/ingest/src/sink.ts) |
+| Firehose | Processes in this order: `RecordDeAggregation` (JSON), `MetadataExtraction` (JQ extracts `app_id`), `AppendDelimiterToRecord`. Dynamic partitioning by `app_id`, prefix by `dt`, SSE-KMS, GZIP. Without the record-splitting step, the written data is corrupted. | [data-stack.ts](../infra/lib/stacks/data-stack.ts) |
+| Glue table | Partition projection: `app_id` is injected, `dt` is a date. No crawler needed. A malformed JSON line becomes NULL (`ignore.malformed.json`) and does not break the query. Columns come from `LAKE_COLUMNS`. | [data-stack.ts](../infra/lib/stacks/data-stack.ts), [lake.ts](../packages/event-contract/src/lake.ts) |
+| Metric catalog | Two metrics. Each has a hard `LIMIT` and accepts values only through bind parameters. `event_counts` uses `COUNT(DISTINCT event_id)`. | [queries.ts](../services/analyst-api/src/queries.ts) |
+| Athena runner | Starts the query, then polls with backoff that doubles from 250 ms, capped at 2 s. Calls `StopQueryExecution` when the deadline passes. Parameters are wrapped as SQL literals (single quotes, with `'` becoming `''`), because Athena substitutes `?` with SQL expressions. SDK errors are wrapped in a named error without the SQL. If `StopQueryExecution` fails, the failure is reported through `onStopFailure` instead of being swallowed. | [athena.ts](../services/analyst-api/src/athena.ts) |
+| Client SDK (reference) | Checks events against the contract and the 16 KiB limit, uses a bounded queue, and keeps `event_id` unchanged across retries. Retries 408, 429, 5xx, network errors, and timeouts with jittered backoff, and respects `Retry-After`. When retries run out, the event stays in the queue. On a 413 or 422, it splits the batch in half to isolate the bad event, and only drops an event that is rejected on its own. Other 4xx responses drop the whole batch and report it. The queue is in-memory only. | [client-sdk](../packages/client-sdk/src/queue.ts) |
+| Reconciliation | `findLoss` compares the accepted count with the count in the lake, per app and per day. It only reports shortfalls above 0.1%. Extra rows in the lake caused by retries do not count as loss. The caller must pass `landed` as `COUNT(DISTINCT event_id)`. No scheduled job exists yet. | [reconcile.ts](../packages/event-contract/src/reconcile.ts) |
+| analyst-api | Fastify. `/healthz` and `/readyz` need no token. Metric routes require `Authorization: Bearer` and fail closed ([ADR 0011](adr/0011-analyst-api-bearer-token.md)). Count columns come back as integers, and invalid cells become `null`. Exceeding `ATHENA_MAX_CONCURRENCY` (default 2 per pod) returns 503 `busy` with `retry-after: 1`, with no queueing ([ADR 0013](adr/0013-time-budgets-concurrency-waf-and-alarm-key.md)). Error mapping: 400 bad parameter, 404 unknown metric, 500 unexpected error, 502 Athena error, 504 timeout. | [app.ts](../services/analyst-api/src/app.ts) |
+| EKS platform | Private cluster endpoint, Kubernetes 1.36, system nodegroup, Pod Identity. | [platform-stack.ts](../infra/lib/stacks/platform-stack.ts) |
+| Helm chart | Deployment hardening, HPA, PDB, NetworkPolicy, Service. Ingress is off by default. Grace period 60 s. The token comes from a Secret via `secretKeyRef`. NetworkPolicy allows egress for DNS, HTTPS to AWS except IMDS, and the Pod Identity agent at `169.254.170.23:80`. | [charts/analyst-api](../charts/analyst-api/) |
+| Argo CD | Pull-based GitOps. The root Application points to `deploy/envs/<stage>`. Two AppProjects: `platform` for analyst-api, `cluster-addons` for Kyverno. | [deploy/envs](../deploy/envs/), [gitops.ts](../infra/lib/gitops.ts) |
+| Kyverno | Policies run in `Audit` mode: tags must not be `latest`, requests and limits must be set, and only ECR registries are allowed. Applies to `initContainers`, and to `ephemeralContainers` when checking images. | [policies/kyverno](../policies/kyverno/) |
+| Alarms | Four CloudWatch alarms: Lambda `Errors`, Lambda `Throttles`, API `5XXError`, Firehose `DeliveryToS3.Success`. They publish to an SNS topic encrypted with a dedicated CMK (`IngestAlarmKey`), and only CloudWatch in this account can publish. An email subscriber is added if the stage sets `alarmEmail` (none by default). See [ADR 0013](adr/0013-time-budgets-concurrency-waf-and-alarm-key.md). | [ingest-stack.ts](../infra/lib/stacks/ingest-stack.ts) |
 
-## 3. Ranh giới bảo mật
+## 3. Security boundaries
 
-| Ranh giới | Kiểm soát | Kiểm chứng |
+| Boundary | Control | Verification |
 |---|---|---|
-| Internet → API | WAF managed rules (bốn rule body chỉ đếm: `SizeRestrictions_BODY` vì batch 100 event vượt 8 KB, cùng `CrossSiteScripting_BODY`, `GenericLFI_BODY`, `GenericRFI_BODY`; rule SQLi `AWSManagedRulesSQLiRuleSet` gắn ở chế độ count, xem ADR 0014), rate limit theo IP trả 429 thay vì 403 mặc định, throttling API Gateway, request validator | Có test cấu hình CDK |
-| Lambda → Firehose | Role chỉ có `firehose:PutRecordBatch` | Có test IAM |
-| Firehose → S3 | Role chỉ ghi prefix `events/*` và `errors/*`, TLS bắt buộc qua bucket policy | Có test IAM |
-| Athena → lake | Workgroup bắt buộc, cutoff theo bytes scanned, kết quả mã hóa SSE-KMS | Có test cấu hình |
-| Pod → AWS | Pod Identity, role analyst chỉ đọc prefix event và ghi results | Test trust policy. Chưa kiểm chứng trên cluster thật. Chưa xác nhận `automountServiceAccountToken: false` không làm mất token của Pod Identity. |
-| Client → analyst-api | Bearer token từ Kubernetes Secret, so sánh hằng thời gian, fail closed. Không có phân quyền theo app: mọi client có token đọc được mọi app. | Có test trong `app.test.ts`. Chưa kiểm chứng trên cluster. |
-| Pod → pod | NetworkPolicy, chỉ cho CIDR được phép. Helm fail nếu danh sách rỗng. | `helm unittest` chưa chạy |
-| Pod spec | PSA `restricted`, non-root UID 10001, read-only rootfs, drop ALL, không mount SA token | Chart chưa render được qua helm binary |
-| Cổng deploy | cdk-nag `AwsSolutions` là validation plugin. Finding không có acknowledgement làm `cdk synth` fail. | Đã chạy, exit 0. Synth sandbox không cần credential, đã kiểm chứng với config file trỏ về `/dev/null`. |
+| Internet → API | WAF managed rules (four body rules set to count only: `SizeRestrictions_BODY`, because a 100-event batch exceeds 8 KB, plus `CrossSiteScripting_BODY`, `GenericLFI_BODY`, `GenericRFI_BODY`; the SQLi rule `AWSManagedRulesSQLiRuleSet` is in count mode, see ADR 0014), per-IP rate limit returning 429 instead of the default 403, API Gateway throttling, request validator | Has CDK config test |
+| Lambda → Firehose | Role grants only `firehose:PutRecordBatch` | Has IAM test |
+| Firehose → S3 | Role can write only to the `events/*` and `errors/*` prefixes, TLS required through the bucket policy | Has IAM test |
+| Athena → lake | Workgroup is required, cutoff by bytes scanned, results encrypted with SSE-KMS | Has config test |
+| Pod → AWS | Pod Identity, analyst role only reads the event prefix and writes results | Trust policy test. Not yet verified on a real cluster. Not yet confirmed that `automountServiceAccountToken: false` does not remove the Pod Identity token. |
+| Client → analyst-api | Bearer token from a Kubernetes Secret, compared in constant time, fails closed. No per-app authorization: any client with the token can read every app. | Test in `app.test.ts`. Not yet verified on a cluster. |
+| Pod → pod | NetworkPolicy, allows only permitted CIDRs. Helm fails if the list is empty. | `helm unittest` has not been run. |
+| Pod spec | PSA `restricted`, non-root UID 10001, read-only rootfs, drop ALL, SA token not mounted | Chart has not been rendered with the helm binary yet |
+| Deploy gate | cdk-nag `AwsSolutions` runs as a validation plugin. A finding without an acknowledgement makes `cdk synth` fail. | Ran, exit 0. Sandbox synth needs no credentials. Verified with a config file pointing to `/dev/null`. |
 
-## 4. Luồng GitOps
+## 4. GitOps flow
 
 ```mermaid
 flowchart TD
-  cdk[CDK synth/deploy<br/>mel-&lt;stage&gt;-platform] --> argo[Argo CD trong cluster]
+  cdk[CDK synth/deploy<br/>mel-&lt;stage&gt;-platform] --> argo[Argo CD inside the cluster]
   argo --> root[Root Application<br/>path: deploy/envs/&lt;stage&gt;<br/>include: *.application.yaml<br/>prune: false]
   root --> kyv[kyverno-&lt;stage&gt;<br/>project cluster-addons<br/>sync-wave 0]
   root --> pol[policies-&lt;stage&gt;<br/>project cluster-addons<br/>sync-wave 1]
@@ -74,37 +74,37 @@ flowchart TD
   api --> vals[deploy/envs/&lt;stage&gt;/analyst-api.values.yaml]
 ```
 
-- **Sandbox và dev:** Application tự sync, có `prune` và `selfHeal`.
-- **Prod:** `analyst-api`, Kyverno và policy đều sync thủ công. Người review diff trong Argo CD UI rồi mới bấm sync.
-- **Root Application:** `automated` với `prune: false`. Nghĩa là thêm hoặc sửa file Application sẽ tự áp dụng, nhưng xóa file không làm xóa Application đang chạy. Chỉ đọc file khớp `*.application.yaml`, nên values file không bị coi là manifest.
-- **Hai AppProject:** `platform` chỉ có namespace `analytics` và `argocd`, không có quyền cluster-scoped. `cluster-addons` có quyền `*/*` và chỉ dành cho Kyverno và policy. Chi tiết trong [ADR 0010](adr/0010-gitops-appprojects-and-root-scope.md).
-- **Thứ tự:** Kyverno (wave 0) cài trước, policy (wave 1) sau, vì CRD của Kyverno phải có trước khi áp dụng ClusterPolicy. Kyverno có `CreateNamespace=true` để tự tạo namespace `kyverno`.
+- **Sandbox and dev:** Applications sync automatically, with `prune` and `selfHeal` on.
+- **Prod:** `analyst-api`, Kyverno, and policies all sync manually. A reviewer checks the diff in the Argo CD UI before clicking sync.
+- **Root Application:** `automated` with `prune: false`. This means adding or editing an Application file applies automatically, but deleting the file does not delete the running Application. Only files matching `*.application.yaml` are read, so values files are not treated as manifests.
+- **Two AppProjects:** `platform` only has the `analytics` and `argocd` namespaces, with no cluster-scoped permissions. `cluster-addons` has `*/*` permissions and is only for Kyverno and policies. Details in [ADR 0010](adr/0010-gitops-appprojects-and-root-scope.md).
+- **Order:** Kyverno (wave 0) installs first and policies (wave 1) after, because Kyverno's CRDs must exist before ClusterPolicy can be applied. Kyverno sets `CreateNamespace=true` so it creates the `kyverno` namespace itself.
 
 ## 5. Failure mode
 
-| Tình huống | Hành vi | Ở đâu |
+| Situation | Behavior | Where |
 |---|---|---|
-| Event sai schema | 422, trả field path và code, không trả giá trị gây lỗi. Với batch, cả batch bị từ chối và path có dạng `events.<i>.<field>`. | handler |
-| Body quá lớn | 413 | handler |
-| Firehose throttle hoặc lỗi | 503 với `retry-after: 5`. Sink gửi lại record bị từ chối tối đa 3 lần. Ngân sách 10 s cho cả lần ghi: hết ngân sách thì dừng sớm, để Lambda không chạm giới hạn 15 s. Nếu vẫn lỗi, cả batch chưa được xác nhận và retry của client có thể tạo trùng. | handler, sink |
-| Firehose không giao được record | Ghi vào `errors/` trên S3, không mất im lặng | data-stack |
-| Lambda thiếu `FIREHOSE_STREAM_NAME` | Fail ngay khi cold start, không chạy với cấu hình thiếu | index.ts |
-| Athena quá deadline | `StopQueryExecution`, trả 504 | athena, app |
-| Athena stop lỗi sau deadline | Log `athena query may still run after its timeout` kèm query id | server |
-| Một API call tới Athena treo quá 5 s (`callTimeoutMs`) | Call bị abort. Nếu là lần poll, runner gọi `StopQueryExecution` rồi trả 502 `query_failed` | athena |
-| analyst-api đã đủ slot đồng thời | 503 `busy` với `retry-after: 1`, không gọi Athena | app, limiter |
-| Lambda quá 15 s | Lambda bị dừng, API Gateway trả 5xx. Alarm `Errors` báo. | ingest-stack |
-| Lambda vượt concurrency dành riêng | Request bị throttle. Alarm `Throttles` báo. | ingest-stack |
-| Athena query lỗi | 502. Thông báo lỗi không kèm SQL. | athena, app |
-| Lỗi không lường trước trong analyst-api | 500, log ở mức error, không trả chi tiết cho client | app |
-| Pod nhận SIGTERM | Đóng server có kiểm soát, `preStop` sleep để LB rút khỏi endpoint | server, chart |
-| Rollout analyst-api | `maxUnavailable: 0`, PDB prod giữ tối thiểu 2 trong 3 pod | chart |
+| Event fails schema | 422, returns the field path and code, but not the offending value. For a batch, the whole batch is rejected and the path has the form `events.<i>.<field>`. | handler |
+| Body too large | 413 | handler |
+| Firehose throttles or fails | 503 with `retry-after: 5`. The sink resends rejected records at most 3 times. The whole write has a 10 s budget: when the budget runs out, it stops early so Lambda does not hit its 15 s limit. If it still fails, the whole batch is unconfirmed, and client retries can create duplicates. | handler, sink |
+| Firehose cannot deliver a record | Written to `errors/` in S3, not silently lost | data-stack |
+| Lambda missing `FIREHOSE_STREAM_NAME` | Fails at cold start, does not run with incomplete config | index.ts |
+| Athena exceeds the deadline | `StopQueryExecution`, returns 504 | athena, app |
+| Athena stop fails after the deadline | Logs `athena query may still run after its timeout` with the query id | server |
+| One Athena API call hangs for more than 5 s (`callTimeoutMs`) | The call is aborted. If it was a poll, the runner calls `StopQueryExecution` and returns 502 `query_failed` | athena |
+| analyst-api has no free concurrency slots | 503 `busy` with `retry-after: 1`, Athena is not called | app, limiter |
+| Lambda runs over 15 s | Lambda is stopped, API Gateway returns 5xx. The `Errors` alarm fires. | ingest-stack |
+| Lambda exceeds its reserved concurrency | Requests are throttled. The `Throttles` alarm fires. | ingest-stack |
+| Athena query fails | 502. The error message does not include SQL. | athena, app |
+| Unexpected error in analyst-api | 500, logged at error level, no details returned to the client | app |
+| Pod receives SIGTERM | Server shuts down gracefully, `preStop` sleeps so the LB removes the pod from the endpoints | server, chart |
+| analyst-api rollout | `maxUnavailable: 0`, the prod PDB keeps at least 2 of 3 pods | chart |
 
-## 6. Đánh đổi và giới hạn
+## 6. Trade-offs and limitations
 
-- **At-least-once:** Firehose và retry của client có thể tạo event trùng. Lake không xóa trùng khi ghi. `event_counts` khử trùng ở query bằng `COUNT(DISTINCT event_id)`. Xem [ADR 0008](adr/0008-downstream-dedupe-and-partition-time.md).
-- **Batch retry:** `PutRecordBatch` có thể ghi một phần. Sink chỉ gửi lại record bị từ chối, nên retry nội bộ không ghi lại record đã thành công. Nhưng 503 trả về client vẫn khiến client retry cả batch, nên trùng vẫn có thể xảy ra. Xem [ADR 0009](adr/0009-batch-endpoint-and-record-packing.md).
-- **Partition theo thời điểm nhận:** `dt` lấy từ Firehose, không phải `occurred_at`. Event trễ rơi vào partition của ngày đến. Giữ quyết định này theo [ADR 0008](adr/0008-downstream-dedupe-and-partition-time.md).
-- **JSON lake:** dễ đọc, nhưng Athena quét nhiều byte hơn Parquet. Xem [ADR 0005](adr/0005-json-lake-before-iceberg.md).
-- **Chưa kiểm chứng trên AWS:** Athena đọc `map<string,string>` qua JSON SerDe, Firehose dynamic partitioning end to end, Pod Identity trên cluster thật, Argo CD áp dụng AppProject, runtime Lambda `NODEJS_26_X`, `RecordDeAggregation` và `AppendDelimiterToRecord` trên stream thật, alarm gửi thông báo tới người nhận thật (SNS chưa có subscriber), EKS Auth endpoint khi Pod Identity agent đi qua VPC endpoint, và reserved concurrency có đủ 100 execution không dành riêng trong account. Thêm: CloudWatch publish được vào SNS topic mã hóa bằng CMK, thời gian thật của ngân sách 10 s trên Firehose, và quota Athena DML của account prod (xem [ADR 0013](adr/0013-time-budgets-concurrency-waf-and-alarm-key.md)). Danh sách đầy đủ trong [README](../README.md#trạng-thái-kiểm-chứng).
-- **Chưa có:** Karpenter, AWS Load Balancer Controller, Kyverno `verifyImages`, Iceberg, DR và RPO/RTO, ước tính chi phí. Các mục này chưa được viết vào code. Chuyển Parquet/Iceberg có điều kiện xem lại trong [ADR 0012](adr/0012-lake-format-and-stack-coupling-triggers.md).
+- **At-least-once:** Firehose and client retries can create duplicate events. The lake does not deduplicate on write. `event_counts` deduplicates at query time with `COUNT(DISTINCT event_id)`. See [ADR 0008](adr/0008-downstream-dedupe-and-partition-time.md).
+- **Batch retry:** `PutRecordBatch` can write partially. The sink only resends rejected records, so internal retries do not rewrite records that already succeeded. However, a 503 returned to the client still causes the client to retry the whole batch, so duplicates can still happen. See [ADR 0009](adr/0009-batch-endpoint-and-record-packing.md).
+- **Partition by arrival time:** `dt` comes from Firehose, not from `occurred_at`. A late event lands in the partition for the day it arrives. This decision is kept per [ADR 0008](adr/0008-downstream-dedupe-and-partition-time.md).
+- **JSON lake:** easy to read, but Athena scans more bytes than with Parquet. See [ADR 0005](adr/0005-json-lake-before-iceberg.md).
+- **Not yet verified on AWS:** Athena reading `map<string,string>` through the JSON SerDe, Firehose dynamic partitioning end to end, Pod Identity on a real cluster, Argo CD applying AppProjects, the Lambda runtime `NODEJS_26_X`, `RecordDeAggregation` and `AppendDelimiterToRecord` on a real stream, alarms delivering notifications to real recipients (SNS has no subscriber yet), the EKS Auth endpoint when the Pod Identity agent goes through a VPC endpoint, and whether the account has enough unreserved concurrency to set aside 100 executions for reserved concurrency. Also: CloudWatch publishing to an SNS topic encrypted with a CMK, the real duration of the 10 s budget on Firehose, and the Athena DML quota of the prod account (see [ADR 0013](adr/0013-time-budgets-concurrency-waf-and-alarm-key.md)). The full list is in the [README](../README.md#verification-status).
+- **Not yet built:** Karpenter, AWS Load Balancer Controller, Kyverno `verifyImages`, Iceberg, DR and RPO/RTO, cost estimates. These items are not yet written into code. The conditions for moving to Parquet/Iceberg are re-evaluated in [ADR 0012](adr/0012-lake-format-and-stack-coupling-triggers.md).

@@ -1,52 +1,52 @@
-# ADR 0012: Điều kiện chuyển Parquet/Iceberg và cách giữ liên kết giữa các stack
+# ADR 0012: Conditions for moving to Parquet/Iceberg and how stacks stay linked
 
-- **Trạng thái:** Accepted (đề xuất của người viết code, chưa được người dùng xác nhận)
-- **Ngày:** 2026-12-10
+- **Status:** Accepted (proposed by the author of this code, not yet confirmed by the user)
+- **Date:** 2026-12-10
 
-## Bối cảnh
+## Context
 
-Hai câu hỏi từ review bên ngoài:
+Two questions came out of an external review:
 
-1. Lake đang là JSON lines. Khi nào chuyển sang Parquet hoặc Iceberg?
-2. `PlatformStack` đọc trực tiếp các public field của `DataStack` (bucket, key, tên workgroup). CloudFormation tạo cross-stack export, nên stack nguồn không thể đổi hoặc xóa export đang được dùng. Có nên tách bằng SSM parameter không?
+1. The lake is currently JSON lines. When should it move to Parquet or Iceberg?
+2. `PlatformStack` reads the public fields of `DataStack` directly (bucket, key, workgroup name). CloudFormation creates cross-stack exports, so the source stack cannot change or delete an export that is still in use. Should this be split with SSM parameters instead?
 
-Repo chưa có dữ liệu production. Mọi con số dưới đây là ngưỡng do người viết code đề xuất. Chưa đo được bằng dữ liệu thật.
+The repo has no production data yet. Every number below is a threshold proposed by the author of this code. None of them has been measured on real data.
 
-## Quyết định
+## Decision
 
 ### Lake format
 
-Giữ JSON lines cho đến khi có một trong các trigger sau. Khi chuyển, dùng Firehose record format conversion sang Parquet trước. Iceberg chỉ khi cần thay đổi schema thường xuyên hoặc xóa theo dòng.
+Keep JSON lines until one of the triggers below fires. When switching, use Firehose record format conversion to Parquet first. Use Iceberg only if the schema changes often or rows need to be deleted individually.
 
-| Trigger | Ngưỡng đề xuất | Cách đo |
+| Trigger | Proposed threshold | How to measure |
 |---|---|---|
-| Chi phí quét | Byte quét trung bình của `daily_active_users` vượt 10% `bytesScannedCutoffPerQuery` trong 2 tuần liên tiếp | Metric Athena theo workgroup |
-| Kích thước lake | Vượt 1 TB ở `events/` | S3 Storage Lens hoặc metric `BucketSizeBytes` |
-| Schema ổn định | Không đổi cột trong 60 ngày | Lịch sử thay đổi `lake.ts` |
-| Xóa theo người dùng | Có yêu cầu xóa dữ liệu từng user | Yêu cầu nghiệp vụ. Đây là trigger cho Iceberg. |
+| Scan cost | Average bytes scanned for `daily_active_users` exceeds 10% of `bytesScannedCutoffPerQuery` for 2 consecutive weeks | Athena metrics per workgroup |
+| Lake size | Exceeds 1 TB under `events/` | S3 Storage Lens or the `BucketSizeBytes` metric |
+| Stable schema | No column changes for 60 days | Change history of `lake.ts` |
+| Per-user deletion | A requirement to delete data for individual users | Business requirement. This is the trigger for Iceberg. |
 
 ### Cross-stack reference
 
-Giữ nguyên cross-stack reference. Lý do:
+Keep the cross-stack references as they are. Reasons:
 
-- `cdk deploy --all` deploy theo thứ tự phụ thuộc. CloudFormation từ chối một thay đổi xóa export đang được stack khác dùng. Đây là kiểm tra an toàn. Chuyển sang SSM parameter thì mất kiểm tra đó, vì SSM không có ràng buộc tương tự.
-- `cdk.json` đã bật `defaultCrossStackReferences: strong`, nên CDK báo rõ khi tạo phụ thuộc mới.
-- Đổi sang SSM có giá trị khi cần deploy độc lập từng stack, hoặc khi một stack nằm ở repo khác. Hiện tại cả bốn stack cùng một repo và một lần deploy.
+- `cdk deploy --all` deploys in dependency order. CloudFormation refuses a change that deletes an export another stack still uses. This is a safety check. Switching to SSM parameters would lose that check, since SSM has no equivalent constraint.
+- `cdk.json` already sets `defaultCrossStackReferences: strong`, so CDK reports clearly when a new dependency is created.
+- Switching to SSM becomes worthwhile when each stack has to deploy independently, or when a stack lives in another repo. Right now all four stacks live in one repo and deploy in one run.
 
-Xem lại quyết định này khi có một trong hai điều kiện: stack `platform` cần deploy riêng với nhịp khác `data`, hoặc `data` cần được quản lý bởi một repo khác.
+Revisit this decision when either condition holds: the `platform` stack needs to deploy separately, on a different cadence from `data`, or `data` needs to be managed by a different repo.
 
-## Phương án đã cân nhắc
+## Alternatives considered
 
-| Phương án | Ưu | Nhược | Next Action |
+| Option | Pros | Cons | Next Action |
 |---|---|---|---|
-| JSON lines hiện tại | Đơn giản, debug dễ, không cần job | Athena quét nhiều byte hơn | Giữ, theo dõi trigger |
-| Parquet qua record format conversion | Ít byte quét hơn | Phải có schema cố định. Đổi schema khó. | Chuyển khi đạt trigger chi phí hoặc kích thước |
-| Iceberg | Schema evolution, xóa theo dòng, compaction | Thêm nhiều thành phần vận hành | Chỉ khi có trigger xóa theo người dùng |
-| Cross-stack reference (đã chọn) | CloudFormation chặn thay đổi gây hỏng | Buộc deploy chung thứ tự | Giữ |
-| SSM parameter | Deploy độc lập từng stack | Mất kiểm tra của CloudFormation khi export đổi | Chuyển khi có điều kiện ở trên |
+| Current JSON lines | Simple, easy to debug, no job needed | Athena scans more bytes | Keep, watch the triggers |
+| Parquet via record format conversion | Fewer bytes scanned | Needs a fixed schema. Schema changes are hard. | Switch when the cost or size trigger fires |
+| Iceberg | Schema evolution, row-level deletes, compaction | Adds many operational components | Only when the per-user deletion trigger fires |
+| Cross-stack reference (chosen) | CloudFormation blocks breaking changes | Forces a shared deploy order | Keep |
+| SSM parameter | Each stack deploys independently | Loses CloudFormation's check when an export changes | Switch when the conditions above are met |
 
-## Hệ quả
+## Consequences
 
-- Các ngưỡng là ước lượng. Trước khi chuyển format, cần đo trên dữ liệu thật và cập nhật ADR này.
-- Chuyển sang Parquet đổi cả Glue table lẫn Firehose processor. Đây là thay đổi có rủi ro, cần migration có kế hoạch.
-- Các số liệu cost trong ADR này chưa được đối chiếu với bảng giá AWS. Trước khi dùng để quyết định ngân sách, cần kiểm tra lại bảng giá hiện hành.
+- The thresholds are estimates. Before switching formats, measure on real data and update this ADR.
+- Switching to Parquet changes both the Glue table and the Firehose processor. It is a risky change and needs a planned migration.
+- The cost figures in this ADR have not been checked against the AWS price list. Re-check the current pricing before using them to set a budget.

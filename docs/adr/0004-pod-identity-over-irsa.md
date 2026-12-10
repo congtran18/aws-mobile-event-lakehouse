@@ -1,29 +1,29 @@
-# ADR 0004: EKS Pod Identity thay vì IRSA
+# ADR 0004: EKS Pod Identity instead of IRSA
 
-- **Trạng thái:** Accepted (mặc định, chưa được người dùng xác nhận)
-- **Ngày:** 2026-12-09
+- **Status:** Accepted (default, not yet confirmed by the user)
+- **Date:** 2026-12-09
 
-## Bối cảnh
+## Context
 
-analyst-api cần đọc Athena, Glue và S3 lake. Pod cần credential AWS mà không mang secret trong image hay ConfigMap.
+analyst-api needs to read from Athena, Glue, and the S3 lake. The pod needs AWS credentials without carrying secrets in the image or a ConfigMap.
 
-## Quyết định
+## Decision
 
-Dùng EKS Pod Identity:
+Use EKS Pod Identity:
 
-- Addon `eks-pod-identity-agent` được cài trong cluster.
-- Một `CfnPodIdentityAssociation` nối namespace `analytics`, service account `analyst-api` với role analyst.
-- Trust policy của role cho phép `pods.eks.amazonaws.com` thực hiện `sts:AssumeRole` và `sts:TagSession`. Đã đối chiếu với tài liệu AWS trong phiên làm việc trước.
+- The `eks-pod-identity-agent` addon is installed in the cluster.
+- A `CfnPodIdentityAssociation` links the `analytics` namespace and the `analyst-api` service account to the analyst role.
+- The role's trust policy lets `pods.eks.amazonaws.com` perform `sts:AssumeRole` and `sts:TagSession`. Checked against the AWS documentation in an earlier session.
 
-## Phương án đã cân nhắc
+## Options considered
 
-| Phương án | Ưu | Nhược | Next Action |
+| Option | Pros | Cons | Next Action |
 |---|---|---|---|
-| IRSA (OIDC provider) | Hệ sinh thái lâu đời, nhiều tài liệu | Phải quản lý OIDC provider cho cluster. Trust policy gắn với issuer URL. | Không chọn cho repo mới |
-| Pod Identity (đã chọn) | Trust policy đơn giản, không gắn với OIDC URL, đổi cluster ít việc hơn | Cần addon agent. Phiên bản Kubernetes phải hỗ trợ. | Giữ |
-| Access key trong Secret | Dễ làm | Vi phạm nguyên tắc không có credential dài hạn | Không bao giờ |
+| IRSA (OIDC provider) | Mature ecosystem, lots of documentation | The OIDC provider must be managed for the cluster. The trust policy is tied to the issuer URL. | Not chosen for a new repo |
+| Pod Identity (chosen) | Simpler trust policy, not tied to an OIDC URL, less work when changing clusters | Needs the agent addon. The Kubernetes version must support it. | Keep |
+| Access keys in a Secret | Easy to do | Violates the rule of no long-lived credentials | Never |
 
-## Hệ quả
+## Consequences
 
-- Chart tắt automount service account token (`automountServiceAccountToken: false`). Đây là hardening độc lập với việc chọn Pod Identity: pod không cần gọi Kubernetes API.
-- Chưa kiểm chứng trên cluster thật: association có được tạo và credential có được cấp đúng không. Đây là một trong các mục chưa kiểm chứng trong [README](../../README.md#trạng-thái-kiểm-chứng).
+- The chart turns off service account token automount (`automountServiceAccountToken: false`). This hardening is independent of choosing Pod Identity: the pod does not need to call the Kubernetes API.
+- Not yet verified on a real cluster: whether the association gets created and whether the credentials are issued correctly. This is one of the unverified items in the [README](../../README.md#verification-status).

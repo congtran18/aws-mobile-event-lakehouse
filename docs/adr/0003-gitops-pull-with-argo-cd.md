@@ -1,29 +1,29 @@
-# ADR 0003: GitOps kiểu pull với Argo CD
+# ADR 0003: Pull-based GitOps with Argo CD
 
-- **Trạng thái:** Accepted (mặc định, chưa được người dùng xác nhận)
-- **Ngày:** 2026-12-09
+- **Status:** Accepted (default, not yet confirmed by the user)
+- **Date:** 2026-12-09
 
-## Bối cảnh
+## Context
 
-Cần một cách đưa thay đổi Helm lên cluster mà không có pipeline nào giữ kubeconfig. Cần biết chính xác cluster đang chạy commit nào, và rollback phải là một thao tác git.
+We need a way to get Helm changes onto the cluster without any pipeline holding a kubeconfig. We need to know exactly which commit the cluster is running, and rollback must be a single git operation.
 
-## Quyết định
+## Decision
 
-- Argo CD chạy trong cluster, được cài bởi CDK (chart `argo-cd` 10.20.6, pin version).
-- Một root Application trỏ tới `deploy/envs/<stage>`. Root quản lý các Application con: Kyverno, policies, analyst-api.
-- Sandbox và dev tự sync. Prod sync thủ công.
-- Chart analyst-api và values nằm trong cùng repo. Dùng multi-source với `$values`.
+- Argo CD runs inside the cluster and is installed by CDK (chart `argo-cd` 10.20.6, version pinned).
+- One root Application points to `deploy/envs/<stage>`. The root manages the child Applications: Kyverno, policies, analyst-api.
+- Sandbox and dev sync automatically. Prod syncs manually.
+- The analyst-api chart and its values live in the same repo. Uses multi-source with `$values`.
 
-## Phương án đã cân nhắc
+## Options considered
 
-| Phương án | Ưu | Nhược | Next Action |
+| Option | Pros | Cons | Next Action |
 |---|---|---|---|
-| `helm upgrade` từ CI (push) | Đơn giản, dễ hiểu | CI cần quyền vào cluster. Không có trạng thái mong muốn được lưu lại. | Không chọn |
-| Argo CD pull (đã chọn) | Cluster tự kéo từ git. Trạng thái mong muốn nằm trong git. | Thêm một controller để vận hành | Giữ |
-| Flux | Tương đương Argo về mặt GitOps | Ít UI hơn cho việc review diff | Không chọn |
+| `helm upgrade` from CI (push) | Simple, easy to understand | CI needs access to the cluster. No desired state is stored. | Not chosen |
+| Argo CD pull (chosen) | The cluster pulls from git itself. The desired state lives in git. | One more controller to operate | Keep |
+| Flux | Equivalent to Argo in terms of GitOps | Less UI for reviewing diffs | Not chosen |
 
-## Hệ quả
+## Consequences
 
-- Rollback là `git revert` rồi sync. Xem [runbook Argo rollback](../runbooks/argo-rollback.md).
-- Root Application có `prune: false`. Xóa file Application khỏi git không làm xóa workload đang chạy. Đây là lựa chọn an toàn có chủ đích.
-- Prod sync thủ công nghĩa là có thể lệch nhau giữa git và cluster cho đến khi có người bấm sync. Cần theo dõi trạng thái OutOfSync.
+- Rollback is `git revert` followed by a sync. See the [Argo rollback runbook](../runbooks/argo-rollback.md).
+- The root Application has `prune: false`. Deleting an Application file from git does not delete the running workload. This is a deliberate, safe choice.
+- Manual prod sync means git and the cluster can drift apart until someone clicks sync. Watch for the OutOfSync status.

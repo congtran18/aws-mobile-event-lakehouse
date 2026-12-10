@@ -1,40 +1,40 @@
-# ADR 0010: Hai AppProject trong Argo CD và phạm vi của root Application
+# ADR 0010: Two AppProjects in Argo CD and the scope of the root Application
 
-- **Trạng thái:** Accepted (2026-12-09). Đã áp dụng trong code. Chưa kiểm chứng trên cluster thật.
-- **Ngày:** 2026-12-09
+- **Status:** Accepted (2026-12-09). Already applied in code. Not yet verified on a real cluster.
+- **Date:** 2026-12-09
 
-## Bối cảnh
+## Context
 
-Kyverno cần CRD cluster-scoped (`ClusterPolicy`) và namespace `kyverno`. Analyst-api chỉ cần namespace `analytics`. Nếu gộp cả hai vào một AppProject, muốn cài Kyverno thì phải cấp quyền cluster-scoped cho mọi Application trong project đó, kể cả analyst-api. Điều này trái với nguyên tắc tối thiểu quyền.
+Kyverno needs cluster-scoped CRDs (`ClusterPolicy`) and the `kyverno` namespace. analyst-api only needs the `analytics` namespace. If both go into a single AppProject, installing Kyverno would require granting cluster-scoped permissions to every Application in that project, including analyst-api. That goes against the principle of least privilege.
 
-Root Application cũng không được đọc `analyst-api.values.yaml` như một manifest. Nếu không giới hạn `directory.include`, Argo CD sẽ cố parse file values.
+The root Application must also not read `analyst-api.values.yaml` as a manifest. Without a `directory.include` restriction, Argo CD will try to parse the values file.
 
-## Quyết định
+## Decision
 
-1. **Project `platform`** (cho analyst-api):
-   - `sourceRepos`: chỉ repo GitOps.
-   - `destinations`: namespace `analytics` và `argocd`.
-   - Không có `clusterResourceWhitelist`. Analyst-api không tạo được tài nguyên cluster-scoped.
-2. **Project `cluster-addons`** (cho Kyverno và policy):
-   - `sourceRepos`: repo GitOps và repo Helm của Kyverno.
-   - `destinations`: namespace `kyverno`.
-   - `clusterResourceWhitelist`: `*/*`. Đây là quyền rộng, nên chỉ Application của Kyverno và policy được dùng project này.
-3. **Root Application** đọc `deploy/envs/<stage>` với `directory.include: '*.application.yaml'`. Thứ tự: Kyverno ở sync-wave 0, policy ở wave 1.
-4. **`CreateNamespace=true`** trên Application của Kyverno, để namespace tồn tại trước khi cài chart.
-5. **`prune: false` ở root**, `selfHeal: true`. Xóa file Application khỏi git không tự xóa workload đang chạy.
+1. **Project `platform`** (for analyst-api):
+   - `sourceRepos`: the GitOps repo only.
+   - `destinations`: the `analytics` and `argocd` namespaces.
+   - No `clusterResourceWhitelist`. analyst-api cannot create cluster-scoped resources.
+2. **Project `cluster-addons`** (for Kyverno and policies):
+   - `sourceRepos`: the GitOps repo and Kyverno's Helm repo.
+   - `destinations`: the `kyverno` namespace.
+   - `clusterResourceWhitelist`: `*/*`. This is a broad permission, so only the Kyverno and policy Applications may use this project.
+3. **The root Application** reads `deploy/envs/<stage>` with `directory.include: '*.application.yaml'`. Order: Kyverno at sync-wave 0, policies at wave 1.
+4. **`CreateNamespace=true`** on the Kyverno Application, so the namespace exists before the chart is installed.
+5. **`prune: false` at the root**, `selfHeal: true`. Deleting an Application file from git does not delete the workload it runs.
 
-Code: [gitops.ts](../../infra/lib/gitops.ts), [platform-stack.ts](../../infra/lib/stacks/platform-stack.ts). Test: [gitops-projects.test.ts](../../infra/test/gitops-projects.test.ts), [gitops-consistency.test.ts](../../infra/test/gitops-consistency.test.ts).
+Code: [gitops.ts](../../infra/lib/gitops.ts), [platform-stack.ts](../../infra/lib/stacks/platform-stack.ts). Tests: [gitops-projects.test.ts](../../infra/test/gitops-projects.test.ts), [gitops-consistency.test.ts](../../infra/test/gitops-consistency.test.ts).
 
-## Các phương án đã cân nhắc
+## Alternatives considered
 
-| Phương án | Ưu | Nhược | Next Action |
+| Option | Pros | Cons | Next Action |
 |---|---|---|---|
-| Một AppProject với quyền rộng | Ít object | Analyst-api có quyền cluster-scoped. Vi phạm tối thiểu quyền. | Không chọn |
-| Hai AppProject (đã chọn) | Quyền rộng chỉ nằm ở addons | Thêm một object để review | Giữ |
-| Argo CD instance riêng cho addons | Cô lập hoàn toàn | Thêm một control plane để vận hành | Cân nhắc khi số addon tăng |
+| One AppProject with broad permissions | Fewer objects | analyst-api gets cluster-scoped permissions. Violates least privilege. | Not chosen |
+| Two AppProjects (chosen) | Broad permissions limited to addons | One more object to review | Keep |
+| A separate Argo CD instance for addons | Full isolation | One more control plane to operate | Reconsider when the number of addons grows |
 
-## Hệ quả
+## Consequences
 
-- `cluster-addons` có quyền `*/*`. Mọi thay đổi trong `kyverno.application.yaml` và `policies.application.yaml` cần review kỹ. Chỉ thêm repo vào `sourceRepos` của project này khi thật sự cần.
-- Với `prune: false` ở root, file Application bị xóa sẽ để lại Application mồ côi trong cluster. Phải xóa thủ công. Xem [runbook rollback](../runbooks/argo-rollback.md).
-- `gitops-projects.test.ts` kiểm tra cấu hình AppProject và root Application được synth đúng. `gitops-consistency.test.ts` kiểm tra YAML trong `deploy/envs` khớp với config CDK (repo URL, path, chính sách sync). Không test nào kiểm tra Argo CD thật có áp dụng đúng quyền hay không.
+- `cluster-addons` has `*/*` permission. Every change to `kyverno.application.yaml` and `policies.application.yaml` needs careful review. Add a repo to this project's `sourceRepos` only when it is truly needed.
+- With `prune: false` at the root, a deleted Application file leaves an orphaned Application in the cluster. It must be deleted by hand. See the [rollback runbook](../runbooks/argo-rollback.md).
+- `gitops-projects.test.ts` checks that the AppProject and root Application configuration synthesizes correctly. `gitops-consistency.test.ts` checks that the YAML in `deploy/envs` matches the CDK config (repo URL, path, sync policy). No test checks whether Argo CD actually enforces these permissions on a live cluster.

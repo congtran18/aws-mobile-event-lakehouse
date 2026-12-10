@@ -1,39 +1,39 @@
-# ADR 0008: Khử trùng ở tầng query và partition theo thời điểm nhận
+# ADR 0008: Deduplicate at query time and partition by receive time
 
-- **Trạng thái:** Accepted. Người dùng ủy quyền cho người review kiến trúc tự chốt (2026-12-09). Đã áp dụng trong code.
-- **Ngày:** 2026-12-09
+- **Status:** Accepted. The user delegated the final call to the architecture reviewer (2026-12-09). Already applied in code.
+- **Date:** 2026-12-09
 
-## Bối cảnh
+## Context
 
-Hai vấn đề nằm trong thiết kế lake:
+Two problems sit in the lake design:
 
-1. **Trùng lặp.** Firehose có ngữ nghĩa at-least-once. Client retry khi gặp 503 có thể gửi lại cùng một `event_id`. Lake không xóa trùng khi ghi.
-2. **Partition theo thời điểm nhận.** `dt` lấy từ `!{timestamp:yyyy-MM-dd}` của Firehose, tức thời điểm ghi, không phải `occurred_at` của event. Event phát sinh gần nửa đêm hoặc bị trễ do mạng sẽ rơi vào ngày khác.
+1. **Duplicates.** Firehose has at-least-once delivery semantics. A client that retries after a 503 may resend the same `event_id`. The lake does not remove duplicates on write.
+2. **Partitioning by receive time.** `dt` comes from Firehose's `!{timestamp:yyyy-MM-dd}`, which is the write time, not the event's `occurred_at`. Events that happen near midnight, or arrive late because of network delays, land in a different day.
 
-## Quyết định
+## Decision
 
-1. **Khử trùng ở query.** `event_counts` dùng `COUNT(DISTINCT event_id)` thay cho `COUNT(*)`. Xem [queries.ts](../../services/analyst-api/src/queries.ts) và [queries.test.ts](../../services/analyst-api/test/queries.test.ts). Quy tắc này là một phần của danh mục metric: metric mới đếm event phải dùng `DISTINCT event_id`.
-2. **Giữ `dt` là ngày UTC của thời điểm nhận.** Namespace `!{timestamp:...}` của Firehose dùng UTC và lấy thời điểm của record cũ nhất trong object (đã đối chiếu tài liệu AWS, ngày 2026-12-09). Đổi sang `occurred_at` cần JQ parse timestamp trong pipeline ghi, và event trễ vẫn phải có một partition để nằm.
-3. **Mô tả metric nói rõ điều này.** `daily_active_users` ghi trong description: "dt is the day the event reached the lake, not occurred_at."
+1. **Deduplicate at query time.** `event_counts` uses `COUNT(DISTINCT event_id)` instead of `COUNT(*)`. See [queries.ts](../../services/analyst-api/src/queries.ts) and [queries.test.ts](../../services/analyst-api/test/queries.test.ts). This rule is part of the metric catalog: any new metric that counts events must use `DISTINCT event_id`.
+2. **Keep `dt` as the UTC day of receipt.** Firehose's `!{timestamp:...}` namespace uses UTC and takes the timestamp of the oldest record in the object (checked against AWS documentation, 2026-12-09). Switching to `occurred_at` would require a JQ step in the write pipeline to parse the timestamp, and late events would still need a partition to land in.
+3. **The metric description states this explicitly.** The `daily_active_users` description says: "dt is the day the event reached the lake, not occurred_at."
 
-## Các phương án khử trùng
+## Deduplication options
 
-| Phương án | Ưu | Nhược | Next Action |
+| Option | Pros | Cons | Next Action |
 |---|---|---|---|
-| A. `COUNT(DISTINCT event_id)` trong query (đã chọn) | Một dòng SQL, không thêm thành phần | Chậm hơn `COUNT(*)`. Phải làm ở mọi metric đếm event. Chưa đo trên Athena thật. | Đo khi có dữ liệu thật |
-| B. Job Athena CTAS định kỳ, `ROW_NUMBER()` theo `event_id` | Bảng sạch cho mọi query | Thêm job, thêm bảng, thêm chi phí và độ trễ | Cân nhắc khi lượng dữ liệu lớn |
-| C. Khử trùng lúc ingest (DynamoDB conditional write) | Chặn trùng từ client | Thêm latency và chi phí mỗi request. Không chặn được trùng do Firehose. | Không chọn |
+| A. `COUNT(DISTINCT event_id)` in the query (chosen) | One line of SQL, no new components | Slower than `COUNT(*)`. Must be applied to every metric that counts events. Not yet measured on real Athena. | Measure once real data is available |
+| B. Periodic Athena CTAS job, `ROW_NUMBER()` by `event_id` | Clean table for every query | Adds a job, a table, cost, and latency | Consider when data volume is large |
+| C. Deduplicate at ingest (DynamoDB conditional write) | Blocks duplicates from the client | Adds latency and cost per request. Cannot stop duplicates caused by Firehose. | Not chosen |
 
-## Các phương án partition
+## Partitioning options
 
-| Phương án | Ưu | Nhược | Next Action |
+| Option | Pros | Cons | Next Action |
 |---|---|---|---|
-| Giữ `dt` theo thời điểm nhận (đã chọn) | Không phụ thuộc parse timestamp, event trễ có chỗ nằm rõ ràng | Metric theo ngày lệch với thời điểm người dùng hành động | Đã ghi trong description metric |
-| `dt` theo ngày UTC của `occurred_at` | Metric đúng với thời điểm người dùng hành động | JQ phải parse `occurred_at`. Event sai định dạng phải có đường xử lý riêng. Event trễ vẫn rơi vào partition cũ. | Đổi khi có yêu cầu metric theo thời điểm hành động |
+| Keep `dt` by receive time (chosen) | No timestamp parsing needed, late events have a clear place to land | Daily metrics drift from when users actually act | Already documented in the metric description |
+| `dt` by the UTC day of `occurred_at` | Metrics match when users act | JQ has to parse `occurred_at`. Malformed events need their own handling path. Late events still land in old partitions. | Switch when a metric by action time is requested |
 
-## Hệ quả
+## Consequences
 
-- Trùng vẫn nằm trong lake. Chỉ được khử khi đọc, nên mọi query mới phải nhớ điều này.
-- Batch retry gửi lại toàn bộ batch khi gặp 503, nên một lần retry có thể sinh trùng nhiều event hơn single event. Xem [ADR 0009](0009-batch-endpoint-and-record-packing.md).
-- Số theo ngày là "ngày event đến lake". Khi có backfill hoặc sự cố ingest kéo dài, số ngày đó sẽ dồn vào ngày đến, không phải ngày xảy ra.
-- Nếu sau này thêm job CTAS (phương án B), quyết định khử trùng ở query có thể được thay thế. Khi đó cập nhật ADR này.
+- Duplicates stay in the lake. They are removed only at read time, so every new query must account for this.
+- A batch retry resends the whole batch on a 503, so one retry can create more duplicate events than a single-event retry. See [ADR 0009](0009-batch-endpoint-and-record-packing.md).
+- Daily numbers mean "the day the event reached the lake." During a backfill or a long ingest outage, those counts pile up on the arrival day, not the day the events happened.
+- If a CTAS job (option B) is added later, the query-time dedupe decision may be replaced. Update this ADR at that point.
