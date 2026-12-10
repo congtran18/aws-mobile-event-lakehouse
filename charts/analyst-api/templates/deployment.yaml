@@ -1,0 +1,94 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "analyst-api.fullname" . }}
+  labels:
+    {{- include "analyst-api.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # Never drop below the desired count during a rollout. New pods must pass readiness first.
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "analyst-api.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "analyst-api.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "analyst-api.serviceAccountName" . }}
+      # The API never calls the Kubernetes API, so the pod does not need a token.
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- if .Values.topologySpread.enabled }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: {{ .Values.topologySpread.whenUnsatisfiable }}
+          labelSelector:
+            matchLabels:
+              {{- include "analyst-api.selectorLabels" . | nindent 14 }}
+      {{- end }}
+      containers:
+        - name: analyst-api
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.config.port }}
+              protocol: TCP
+          env:
+            - name: PORT
+              value: {{ .Values.config.port | quote }}
+            - name: ATHENA_WORKGROUP
+              value: {{ .Values.config.athenaWorkgroup | quote }}
+            - name: ATHENA_DATABASE
+              value: {{ .Values.config.athenaDatabase | quote }}
+            - name: ATHENA_TIMEOUT_MS
+              value: {{ .Values.config.athenaTimeoutMs | quote }}
+            - name: ATHENA_MAX_CONCURRENCY
+              value: {{ .Values.config.maxConcurrency | quote }}
+            # The token comes from a Secret reference, so it never appears in the rendered manifest or in git.
+            - name: ANALYST_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "auth.existingSecret is required" .Values.auth.existingSecret | quote }}
+                  key: {{ .Values.auth.secretKey | quote }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.probes.liveness.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.probes.readiness.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          lifecycle:
+            preStop:
+              exec:
+                # Needs a `sleep` binary in the image. Distroless images do not ship one.
+                command: ["sleep", "{{ .Values.preStopSleepSeconds }}"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        # The root filesystem is read-only, so runtime scratch space is an explicit, size-capped volume.
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

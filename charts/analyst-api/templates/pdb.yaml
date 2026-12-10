@@ -1,0 +1,14 @@
+{{- if .Values.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "analyst-api.fullname" . }}
+  labels:
+    {{- include "analyst-api.labels" . | nindent 4 }}
+spec:
+  # With a single replica, minAvailable: 1 blocks node drains. Sandbox turns this off in its values.
+  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "analyst-api.selectorLabels" . | nindent 6 }}
+{{- end }}

@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "analyst-api values",
+  "type": "object",
+  "required": ["image", "config", "serviceAccount"],
+  "properties": {
+    "replicaCount": { "type": "integer", "minimum": 1 },
+    "image": {
+      "type": "object",
+      "required": ["repository", "tag"],
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "tag": { "type": "string", "minLength": 1 },
+        "pullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] }
+      }
+    },
+    "serviceAccount": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "create": { "type": "boolean" },
+        "name": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" }
+      }
+    },
+    "config": {
+      "type": "object",
+      "required": ["athenaWorkgroup", "athenaDatabase"],
+      "properties": {
+        "athenaWorkgroup": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,128}$" },
+        "athenaDatabase": { "type": "string", "pattern": "^[a-z_][a-z0-9_]{0,127}$" },
+        "athenaTimeoutMs": { "type": "integer", "minimum": 1000, "maximum": 120000 },
+        "maxConcurrency": { "type": "integer", "minimum": 1, "maximum": 16 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
+    "auth": {
+      "type": "object",
+      "required": ["existingSecret", "secretKey"],
+      "properties": {
+        "existingSecret": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" },
+        "secretKey": { "type": "string", "minLength": 1 }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "allowedCidrs": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "autoscaling": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "minReplicas": { "type": "integer", "minimum": 1 },
+        "maxReplicas": { "type": "integer", "minimum": 1 },
+        "targetCPUUtilizationPercentage": { "type": "integer", "minimum": 1, "maximum": 100 }
+      }
+    }
+  }
+}

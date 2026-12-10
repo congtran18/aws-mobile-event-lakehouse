@@ -1,0 +1,62 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- if not .Values.networkPolicy.allowedCidrs }}
+{{- fail "networkPolicy.allowedCidrs must list at least one CIDR when networkPolicy.enabled is true" }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "analyst-api.fullname" . }}
+  labels:
+    {{- include "analyst-api.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "analyst-api.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Only the VPC can reach the API. No load balancer is in front of it yet: ingress is open to
+    # the VPC CIDRs, and the AWS Load Balancer Controller add-on will narrow that when it lands.
+    - from:
+        {{- range .Values.networkPolicy.allowedCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.config.port }}
+  egress:
+    # DNS inside the cluster.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # AWS APIs (Athena, Glue, S3) over HTTPS. Traffic goes through the NAT gateway or interface endpoints.
+    # Instance metadata is excluded: pods get credentials from Pod Identity, never from IMDS.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.169.254/32
+              - 169.254.170.23/32
+      ports:
+        - protocol: TCP
+          port: 443
+    # The Pod Identity agent runs on the node and serves credentials over plain HTTP on port 80.
+    # Without this rule the SDK cannot fetch credentials, so every AWS call fails.
+    - to:
+        - ipBlock:
+            cidr: 169.254.170.23/32
+      ports:
+        - protocol: TCP
+          port: 80
+{{- end }}

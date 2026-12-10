@@ -1,0 +1,86 @@
+# helm-unittest suite. Run with: helm unittest charts/analyst-api
+suite: deployment hardening
+templates:
+  - templates/deployment.yaml
+set:
+  image.repository: 111111111111.dkr.ecr.ap-southeast-1.amazonaws.com/mel/analyst-api
+  image.tag: 0.1.0
+  config.athenaWorkgroup: mel-test-analytics
+  config.athenaDatabase: mel_test_lake
+tests:
+  - it: runs as non-root with a read-only root filesystem
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsNonRoot
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation
+          value: false
+
+  - it: does not mount a Kubernetes API token
+    asserts:
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+
+  - it: probes the health and readiness endpoints separately
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.path
+          value: /healthz
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /readyz
+
+  - it: never removes a replica during a rollout
+    asserts:
+      - equal:
+          path: spec.strategy.rollingUpdate.maxUnavailable
+          value: 0
+
+  - it: passes the Athena settings to the container
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ATHENA_WORKGROUP
+            value: mel-test-analytics
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ATHENA_DATABASE
+            value: mel_test_lake
+
+  - it: reads the API token from a Secret reference, never from the values file
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ANALYST_API_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: analyst-api-token
+                key: token
+
+  - it: caps concurrent Athena queries per pod at the chart default
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ATHENA_MAX_CONCURRENCY
+            value: "2"
+
+  - it: gives in-flight Athena queries time to finish before the kubelet kills the pod
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 60
+
+  - it: spreads replicas across zones by default
+    asserts:
+      - equal:
+          path: spec.template.spec.topologySpreadConstraints[0].topologyKey
+          value: topology.kubernetes.io/zone

@@ -1,0 +1,39 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: restrict-image-registries
+  annotations:
+    policies.kyverno.io/title: Pull images only from Amazon ECR
+    policies.kyverno.io/category: Supply Chain
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Images come from the ECR registry that CI pushes to. A pod that pulls
+      from an arbitrary public registry skips the scan and signing steps in CI.
+spec:
+  background: true
+  rules:
+    - name: ecr-only
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - argocd
+                - kyverno
+      validate:
+        failureAction: Audit
+        # Accepts any account and region. Tighten this to the shared-services account ID once it exists.
+        message: "Images must come from an Amazon ECR registry."
+        pattern:
+          spec:
+            containers:
+              - image: "*.dkr.ecr.*.amazonaws.com/*"
+            =(initContainers):
+              - image: "*.dkr.ecr.*.amazonaws.com/*"
+            =(ephemeralContainers):
+              - image: "*.dkr.ecr.*.amazonaws.com/*"

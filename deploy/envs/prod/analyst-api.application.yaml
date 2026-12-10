@@ -1,0 +1,28 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: analyst-api-prod
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  sources:
+    # Source 1: the chart. Source 2: this repo, exposed as $values for the env file.
+    - repoURL: https://github.com/congtran18/aws-mobile-event-lakehouse.git
+      targetRevision: main
+      path: charts/analyst-api
+      helm:
+        releaseName: analyst-api
+        valueFiles:
+          - $values/deploy/envs/prod/analyst-api.values.yaml
+    - repoURL: https://github.com/congtran18/aws-mobile-event-lakehouse.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: analytics
+  syncPolicy:
+    # Manual sync on purpose. A human reviews the diff in the Argo CD UI before production changes apply.
+    syncOptions:
+      - Validate=true

@@ -1,0 +1,8 @@
+apiVersion: v2
+name: analyst-api
+description: Internal read-only metrics API over the mobile event lake.
+type: application
+version: 0.1.0
+# Matches the service's package.json version. Bump it in the same PR as the image tag.
+appVersion: "0.1.0"
+kubeVersion: ">=1.36.0-0"

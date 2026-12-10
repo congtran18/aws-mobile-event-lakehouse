@@ -1,0 +1,66 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-immutable-image-tag
+  annotations:
+    policies.kyverno.io/title: Require an explicit, non-latest image tag
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      An image without a tag, or with the latest tag, changes under the same
+      name. Rollbacks then stop being reproducible, and Argo CD cannot tell that
+      a deploy happened.
+spec:
+  background: true
+  rules:
+    - name: disallow-latest
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      # Platform namespaces run controllers that this repo does not own. Their findings would bury app findings.
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - argocd
+                - kyverno
+      validate:
+        # Audit first. Switch to Enforce after a week with no policy-report failures.
+        failureAction: Audit
+        message: "Images must not use the latest tag."
+        # Equality anchors (=()) check init and ephemeral containers when the field is present.
+        pattern:
+          spec:
+            containers:
+              - image: "!*:latest"
+            =(initContainers):
+              - image: "!*:latest"
+            =(ephemeralContainers):
+              - image: "!*:latest"
+    - name: require-tag
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kube-system
+                - argocd
+                - kyverno
+      validate:
+        failureAction: Audit
+        message: "Images must name an explicit tag."
+        pattern:
+          spec:
+            containers:
+              - image: "*:*"
+            =(initContainers):
+              - image: "*:*"
+            =(ephemeralContainers):
+              - image: "*:*"

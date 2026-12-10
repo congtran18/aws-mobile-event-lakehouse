@@ -1,0 +1,30 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kyverno-prod
+  namespace: argocd
+  annotations:
+    # Wave 0 installs the engine and its CRDs. Wave 1 (policies) waits until they are healthy.
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: cluster-addons
+  source:
+    repoURL: https://kyverno.github.io/kyverno/
+    chart: kyverno
+    # Pinned. Artifact Hub lists 3.10.0 (app v1.20.0) as the current chart at the time of writing.
+    targetRevision: 3.10.0
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kyverno
+  syncPolicy:
+    syncOptions:
+      - Validate=true
+      # The kyverno namespace is not created by CDK, so Argo CD creates it on first sync.
+      - CreateNamespace=true
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
+  ignoreDifferences: []

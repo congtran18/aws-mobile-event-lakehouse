@@ -1,0 +1,104 @@
+# Default values. Environment files in deploy/envs/<stage>/ override the parts that differ.
+# Anything without a safe default is left empty and marked "required" in values.schema.json.
+
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  # ECR repository without a tag. Set per environment.
+  repository: ""
+  # Immutable tag, the git SHA that CI built. Kyverno rejects the "latest" tag.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 2
+
+serviceAccount:
+  create: true
+  # Must equal ANALYST_SERVICE_ACCOUNT in infra/lib/constants.ts. infra/test checks this.
+  # Pod Identity binds the IAM role to this name, so no annotation is needed here.
+  name: analyst-api
+
+config:
+  athenaWorkgroup: ""
+  athenaDatabase: ""
+  athenaTimeoutMs: 30000
+  # Athena queries one pod runs at once. Extra requests get 503 "busy". Total in flight is
+  # pods x maxConcurrency, and that total must stay under the account's Athena DML quota.
+  maxConcurrency: 2
+  port: 8080
+
+auth:
+  # Name of a Secret in the same namespace, created out of band and never committed. It must hold the
+  # bearer token under `secretKey`. The pod refuses to start without it. See docs/adr/0011 and docs/runbooks/analyst-api-token.md.
+  existingSecret: analyst-api-token
+  secretKey: token
+
+probes:
+  liveness:
+    path: /healthz
+    initialDelaySeconds: 5
+    periodSeconds: 10
+  readiness:
+    path: /readyz
+    initialDelaySeconds: 2
+    periodSeconds: 5
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 192Mi
+  limits:
+    # No CPU limit on purpose. CPU limits throttle a request-bound service and add tail latency.
+    # The memory limit protects neighbours on the node.
+    memory: 384Mi
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+topologySpread:
+  enabled: true
+  whenUnsatisfiable: ScheduleAnyway
+
+# Must cover the preStop sleep plus the longest in-flight Athena query (config.athenaTimeoutMs, 30 s by default),
+# plus a margin. At 30 s the kubelet could kill a pod mid-query, so the grace period is 60 s.
+terminationGracePeriodSeconds: 60
+# Gives the load balancer time to drop the pod from its target group before the process stops.
+preStopSleepSeconds: 5
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  className: alb
+  # Internal ALB only. The AWS Load Balancer Controller is not installed by this repo yet, so keep this off.
+  annotations: {}
+
+networkPolicy:
+  enabled: true
+  # CIDRs allowed to reach the pod, usually the VPC CIDR of the environment. Required when enabled.
+  allowedCidrs: []
