@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "partitionKeys": ["app_id", "dt"],
+  "requiredFields": [
+    "event_id",
+    "app_id",
+    "event_name",
+    "occurred_at",
+    "user_pseudo_id",
+    "platform",
+    "app_version",
+    "received_at"
+  ],
+  "columns": [
+    { "name": "schema_version", "type": "int" },
+    { "name": "event_id", "type": "string" },
+    { "name": "event_name", "type": "string" },
+    { "name": "occurred_at", "type": "string" },
+    { "name": "user_pseudo_id", "type": "string" },
+    { "name": "session_id", "type": "string" },
+    { "name": "platform", "type": "string" },
+    { "name": "app_version", "type": "string" },
+    { "name": "properties", "type": "map<string,string>" },
+    { "name": "received_at", "type": "string" },
+    { "name": "ingest_version", "type": "string" }
+  ],
+  "bronzeJsonColumns": [
+    { "name": "schema_version", "type": "int" },
+    { "name": "event_id", "type": "string" },
+    { "name": "app_id", "type": "string" },
+    { "name": "event_name", "type": "string" },
+    { "name": "occurred_at", "type": "string" },
+    { "name": "user_pseudo_id", "type": "string" },
+    { "name": "session_id", "type": "string" },
+    { "name": "platform", "type": "string" },
+    { "name": "app_version", "type": "string" },
+    { "name": "properties", "type": "map<string,string>" },
+    { "name": "received_at", "type": "string" },
+    { "name": "ingest_version", "type": "string" }
+  ]
+}
