@@ -10,6 +10,7 @@ export interface SynthesizedStage extends PlatformStacks {
     readonly data: Template;
     readonly ingest: Template;
     readonly platform: Template;
+    readonly pipeline: Template;
   };
 }
 
@@ -33,6 +34,7 @@ export function synthesize(stage: Stage = 'sandbox'): SynthesizedStage {
       data: Template.fromStack(stacks.data),
       ingest: Template.fromStack(stacks.ingest),
       platform: Template.fromStack(stacks.platform),
+      pipeline: Template.fromStack(stacks.pipeline),
     },
   };
   cache.set(stage, built);

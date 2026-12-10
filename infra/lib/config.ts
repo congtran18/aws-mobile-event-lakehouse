@@ -57,6 +57,10 @@ export interface StageConfig {
       readonly targetRevision: string;
     };
   };
+  readonly pipeline: {
+    /** Glue G.1X workers for Silver Iceberg ETL and compaction. */
+    readonly glueWorkerCount: number;
+  };
 }
 
 /**
@@ -109,6 +113,9 @@ const CONFIGS: Record<Stage, StageConfig> = {
       systemNodeMin: 2,
       systemNodeMax: 2,
     },
+    pipeline: {
+      glueWorkerCount: 2,
+    },
   },
   dev: {
     stage: 'dev',
@@ -137,6 +144,9 @@ const CONFIGS: Record<Stage, StageConfig> = {
       systemNodeMin: 2,
       systemNodeMax: 3,
     },
+    pipeline: {
+      glueWorkerCount: 2,
+    },
   },
   prod: {
     stage: 'prod',
@@ -164,6 +174,9 @@ const CONFIGS: Record<Stage, StageConfig> = {
       ...BASE_PLATFORM,
       systemNodeMin: 3,
       systemNodeMax: 6,
+    },
+    pipeline: {
+      glueWorkerCount: 5,
     },
   },
 };

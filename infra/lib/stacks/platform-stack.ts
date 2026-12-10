@@ -267,7 +267,18 @@ export class PlatformStack extends cdk.Stack {
         resource: 'table',
         resourceName: `${data.databaseName}/*`,
       }),
+      curatedDatabaseArn: stack.formatArn({
+        service: 'glue',
+        resource: 'database',
+        resourceName: data.curatedDatabaseName,
+      }),
+      curatedTablesArn: stack.formatArn({
+        service: 'glue',
+        resource: 'table',
+        resourceName: `${data.curatedDatabaseName}/*`,
+      }),
       lakeBucketArn: data.lakeBucket.bucketArn,
+      curatedBucketArn: data.curatedBucket.bucketArn,
       resultsBucketArn: data.resultsBucket.bucketArn,
       lakeKeyArn: data.lakeKey.keyArn,
       resultsKeyArn: data.resultsKey.keyArn,

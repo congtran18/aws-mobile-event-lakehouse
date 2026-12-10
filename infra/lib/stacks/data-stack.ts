@@ -29,11 +29,13 @@ export interface DataStackProps extends cdk.StackProps {
  */
 export class DataStack extends cdk.Stack {
   readonly lakeBucket: s3.Bucket;
+  readonly curatedBucket: s3.Bucket;
   readonly resultsBucket: s3.Bucket;
   readonly lakeKey: kms.Key;
   readonly resultsKey: kms.Key;
   readonly deliveryStreamName: string;
   readonly databaseName: string;
+  readonly curatedDatabaseName: string;
   readonly workGroupName: string;
 
   constructor(scope: Construct, id: string, props: DataStackProps) {
@@ -56,6 +58,7 @@ export class DataStack extends cdk.Stack {
 
     const accessLogs = this.createAccessLogsBucket(props, removalPolicy);
     this.lakeBucket = this.createLakeBucket(props, removalPolicy, accessLogs);
+    this.curatedBucket = this.createCuratedBucket(props, removalPolicy, accessLogs);
     this.resultsBucket = this.createResultsBucket(props, removalPolicy, accessLogs);
 
     const deliveryLogs = new logs.LogGroup(this, 'DeliveryLogs', {
@@ -65,6 +68,7 @@ export class DataStack extends cdk.Stack {
     this.deliveryStreamName = this.createDeliveryStream(props, deliveryLogs);
 
     this.databaseName = `${props.prefix.replace(/-/g, '_')}_lake`;
+    this.curatedDatabaseName = `${props.prefix.replace(/-/g, '_')}_curated`;
     this.createCatalog(props);
     this.workGroupName = this.createWorkGroup(props);
 
@@ -76,6 +80,7 @@ export class DataStack extends cdk.Stack {
 
     new cdk.CfnOutput(this, 'DeliveryStreamName', { value: this.deliveryStreamName });
     new cdk.CfnOutput(this, 'AthenaWorkGroup', { value: this.workGroupName });
+    new cdk.CfnOutput(this, 'CuratedBucketName', { value: this.curatedBucket.bucketName });
   }
 
   private createKey(id: string, description: string, removalPolicy: cdk.RemovalPolicy): kms.Key {
@@ -138,6 +143,35 @@ export class DataStack extends cdk.Stack {
           id: 'expire-delivery-errors',
           prefix: 'errors/',
           expiration: cdk.Duration.days(30),
+        },
+      ],
+    });
+  }
+
+  private createCuratedBucket(
+    props: DataStackProps,
+    removalPolicy: cdk.RemovalPolicy,
+    accessLogs: s3.Bucket,
+  ): s3.Bucket {
+    return new s3.Bucket(this, 'CuratedBucket', {
+      encryption: s3.BucketEncryption.KMS,
+      encryptionKey: this.lakeKey,
+      bucketKeyEnabled: true,
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      enforceSSL: true,
+      versioned: true,
+      serverAccessLogsBucket: accessLogs,
+      serverAccessLogsPrefix: 'curated/',
+      removalPolicy,
+      autoDeleteObjects: !props.data.retainData,
+      // Iceberg manages snapshot expiration and compaction on silver/ and gold/.
+      // No age-based expiration on iceberg/ prefixes: S3 would delete data and metadata files that
+      // the table still references, and readers would fail with FileNotFoundException. Quarantine
+      // retention is an Iceberg DELETE plus expire_snapshots, run by the maintenance job.
+      lifecycleRules: [
+        {
+          noncurrentVersionExpiration: cdk.Duration.days(30),
+          abortIncompleteMultipartUploadAfter: cdk.Duration.days(1),
         },
       ],
     });
@@ -266,6 +300,14 @@ export class DataStack extends cdk.Stack {
     const database = new glue.CfnDatabase(this, 'LakeDatabase', {
       catalogId: this.account,
       databaseInput: { name: this.databaseName },
+    });
+
+    new glue.CfnDatabase(this, 'CuratedDatabase', {
+      catalogId: this.account,
+      databaseInput: {
+        name: this.curatedDatabaseName,
+        description: 'Apache Iceberg Silver, Quarantine, and Gold analytics tables.',
+      },
     });
 
     new glue.CfnTable(this, 'EventsTable', {
