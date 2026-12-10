@@ -1,0 +1,53 @@
+import { LAKE_COLUMNS, LAKE_PARTITION_KEYS } from '@mel/event-contract';
+import { describe, expect, it } from 'vitest';
+import { isMetricId, METRICS } from '../src/queries.js';
+
+const knownColumns = new Set<string>([
+  ...LAKE_COLUMNS.map((column) => column.name),
+  ...LAKE_PARTITION_KEYS,
+]);
+
+describe('metric catalog', () => {
+  for (const metric of Object.values(METRICS)) {
+    describe(metric.id, () => {
+      it('reads only columns that exist in the lake layout', () => {
+        for (const column of metric.columns) {
+          expect(knownColumns.has(column), column).toBe(true);
+        }
+      });
+
+      it('mentions every column it declares, so the list cannot silently go stale', () => {
+        const sql = metric.sql('db');
+        for (const column of metric.columns) {
+          expect(sql, column).toContain(column);
+        }
+      });
+
+      it('always filters on the app and the date partition', () => {
+        const sql = metric.sql('db');
+        expect(sql).toContain('app_id = ?');
+        expect(sql).toContain('dt BETWEEN ? AND ?');
+      });
+
+      it('ends with a LIMIT so the scan result is bounded', () => {
+        expect(metric.sql('db')).toMatch(new RegExp(`LIMIT ${metric.maxRows + 1}\\s*$`));
+      });
+
+      it('never interpolates a value other than the database name', () => {
+        // Only the database identifier is spliced in. Everything else is a bound `?`.
+        const sql = metric.sql('db');
+        expect(sql.match(/\?/g)?.length).toBe(3);
+      });
+    });
+  }
+});
+
+describe('isMetricId', () => {
+  it('accepts catalog ids and rejects everything else', () => {
+    expect(isMetricId('daily_active_users')).toBe(true);
+    expect(isMetricId('event_counts')).toBe(true);
+    expect(isMetricId('constructor')).toBe(false);
+    expect(isMetricId('__proto__')).toBe(false);
+    expect(isMetricId('drop table')).toBe(false);
+  });
+});

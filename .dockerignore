@@ -1,0 +1,17 @@
+# Keep the build context small and free of local state.
+**/node_modules
+**/dist
+**/cdk.out
+**/coverage
+.git
+.github
+docs
+charts
+deploy
+policies
+.env
+.env.*
+
+# infra is not needed to build the image, but the Dockerfile copies its manifest for the lockfile.
+infra/*
+!infra/package.json
