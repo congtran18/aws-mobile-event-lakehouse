@@ -1,0 +1,14 @@
+# Copy to ~/.dbt/profiles.yml and replace placeholders before running dbt against AWS Athena.
+mel_athena:
+  target: prod
+  outputs:
+    prod:
+      type: athena
+      s3_staging_dir: s3://mel-prod-results/dbt-staging/
+      s3_data_dir: s3://mel-prod-curated/gold/
+      region_name: ap-southeast-1
+      database: awsdatacatalog
+      schema: mel_prod_curated
+      work_group: mel-prod-analytics
+      threads: 4
+      num_retries: 3

@@ -1,0 +1,14 @@
+version: 2
+
+sources:
+  - name: curated
+    schema: "{{ env_var('MEL_CURATED_DATABASE', 'mel_prod_curated') }}"
+    loaded_at_field: received_at_ts
+    freshness:
+      warn_after: { count: 6, period: hour }
+      error_after: { count: 24, period: hour }
+    tables:
+      - name: silver_events
+        description: Deduplicated Iceberg Silver events partitioned by days(received_at_ts).
+      - name: quarantine_events
+        description: Malformed or schema-invalid Bronze rows isolated by the Glue circuit breaker.
