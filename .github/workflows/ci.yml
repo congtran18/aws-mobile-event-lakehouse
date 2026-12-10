@@ -1,0 +1,106 @@
+name: ci
+
+# Runs on every pull request and on main. Nothing here touches AWS.
+# The gates are: lint, types, unit tests, cdk-nag synthesis, Helm checks,
+# rendered-manifest validation, and a container build.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: lint, typecheck, test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.5.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      # Fails on high or critical advisories in the dependency tree. Moderate findings are reported, not gated.
+      - name: Dependency audit
+        run: pnpm audit --audit-level high
+
+  infra:
+    name: cdk synth (cdk-nag gate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.5.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Synth fails on any cdk-nag finding without a written acknowledgement.
+      - run: pnpm --filter @mel/infra synth -c stage=sandbox
+      - name: Upload synthesized templates for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: cdk-templates-sandbox
+          path: infra/cdk.out
+          retention-days: 7
+
+  chart:
+    name: helm lint, unit tests, render per environment
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Install helm-unittest
+        run: helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.3.0
+      - name: Lint, unit test, and render
+        run: make helm-lint
+
+  manifests:
+    name: validate rendered manifests against Kubernetes schemas
+    runs-on: ubuntu-latest
+    needs: chart
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Render and validate each environment
+        run: |
+          for env in sandbox dev prod; do
+            helm template analyst-api charts/analyst-api \
+              -f "deploy/envs/${env}/analyst-api.values.yaml" > "/tmp/analyst-api-${env}.yaml"
+            # -ignore-missing-schemas skips CRDs without a published schema (Argo CD, Kyverno).
+            # The clusters run Kubernetes 1.36, but kubernetes-json-schema publishes no 1.36 schema yet
+            # (checked 2026-12-10). 1.34.12 is the newest published set. The kinds used here (Deployment,
+            # Service, HPA, PDB, NetworkPolicy, Namespace) are stable APIs, so this gate is a useful check
+            # but not proof against 1.36 specifically.
+            docker run --rm -i -v /tmp:/tmp ghcr.io/yannh/kubeconform:v0.8.0 \
+              -strict -summary -ignore-missing-schemas -kubernetes-version 1.34.12 \
+              "/tmp/analyst-api-${env}.yaml"
+          done
+
+  image:
+    name: build analyst-api image (no push)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the runtime image
+        run: docker build -f services/analyst-api/Dockerfile -t analyst-api:ci .
