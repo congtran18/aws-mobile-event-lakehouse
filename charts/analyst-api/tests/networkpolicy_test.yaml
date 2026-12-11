@@ -8,6 +8,7 @@ set:
   image.tag: 0.1.0
   config.athenaWorkgroup: mel-test-analytics
   config.athenaDatabase: mel_test_lake
+  config.athenaCuratedDatabase: mel_test_curated
 tests:
   - it: refuses to render without an explicit CIDR allow-list
     set:
