@@ -7,7 +7,7 @@
 
 A reference monorepo for a mobile event pipeline on AWS: ingest over HTTP (API Gateway, WAFv2, Lambda, Firehose) into an S3 lake, run Bronze-to-Silver-to-Gold transforms (MWAA Airflow, Glue 5.0 PySpark, Apache Iceberg, dbt), and serve read-only metrics from Fastify on EKS deployed via Argo CD and Kyverno.
 
-The repository is built for reading the architecture and verifying the pieces locally without an AWS account (`make check`, `make jobs-check`, and credential-free `cdk synth`). Live AWS resources are not deployed; every AWS-runtime assumption and 24 remaining items are documented under [Verification status](#verification-status) and [Remaining gaps](#remaining-gaps).
+The repository can be tested and exercised locally without an AWS account: run `make demo` to aggregate, deduplicate, export ZSTD Parquet, and reconcile sample mobile events via DuckDB in seconds, or run `make check`, `make jobs-check`, and credential-free `cdk synth`. Live AWS resources are not deployed; every AWS-runtime assumption and 24 remaining items are documented under [Verification status](#verification-status) and [Remaining gaps](#remaining-gaps).
 
 ## Overview
 
@@ -17,6 +17,15 @@ The repository is built for reading the architecture and verifying the pieces lo
 - **Controlled queries:** analyst-api accepts a metric name and parameters, never SQL. Every query runs through Athena with a timeout, a concurrency limit, and `StopQueryExecution` on failure.
 - **GitOps delivery:** Argo CD pulls manifests from Git, the Helm chart is hardened, Kyverno checks manifests in the cluster, and cdk-nag checks the CDK output.
 - **Known gaps are listed:** a reference client SDK, a reconciliation helper, and a list of remaining gaps, each with a next action.
+
+## Engineering controls in code
+
+| Area | What is enforced | Where to inspect |
+|---|---|---|
+| **Data contracts & quality** | Zod wire validation, Python/TS column-drift pytest gate, Iceberg `quarantine_events`, 0.1% circuit breaker, `event_id` deduplication, dbt tests + freshness checks | [lake.ts](packages/event-contract/src/lake.ts), [test_contract.py](jobs/tests/test_contract.py), [glue_silver.py](jobs/src/mel_jobs/glue_silver.py), [dbt/](dbt/) |
+| **FinOps & Athena caps** | Multi-event Firehose record packing, partial-batch retries only, partition-scoped metric catalog (no raw SQL), Athena bytes-scanned cutoff, `ATHENA_MAX_CONCURRENCY`, `StopQueryExecution` on timeout | [records.ts](services/ingest/src/records.ts), [queries.ts](services/analyst-api/src/queries.ts), [athena.ts](services/analyst-api/src/athena.ts) |
+| **Security & hardening** | WAFv2 rate limit (`429`) + body caps, SSE-KMS, EKS Pod Identity (no long-lived keys), bearer token from Secret, non-root `readOnlyRootFilesystem` Helm pods, Kyverno policies, `cdk-nag` | [policies/kyverno/](policies/kyverno/), [deployment.yaml](charts/analyst-api/templates/deployment.yaml), [infra/](infra/lib/stacks/) |
+| **GitOps & verification** | Two Argo CD AppProjects (`infra` vs `apps`), `helm-unittest`, `kubeconform` Kubernetes schema checks, DuckDB local batch/reconciliation CLI, 16 ADRs, 4 runbooks | [gitops.ts](infra/lib/gitops.ts), [ci.yml](.github/workflows/ci.yml), [docs/adr/](docs/adr/), [docs/runbooks/](docs/runbooks/) |
 
 ## Architecture
 
@@ -89,6 +98,20 @@ The data flow, security boundaries, and GitOps flow are described in [docs/archi
 
 ## Getting started
 
+### Quick local demo (DuckDB, no AWS account needed)
+
+Run the Bronze-to-Parquet batch pipeline locally on sample mobile events (including an across-midnight retry duplicate per [ADR 0008](docs/adr/0008-downstream-dedupe-and-partition-time.md)):
+
+```bash
+git clone https://github.com/congtran18/aws-mobile-event-lakehouse.git
+cd aws-mobile-event-lakehouse
+make demo
+```
+
+This installs `mel-jobs` cleanly via `uv`, prints daily distinct counts, exports deduplicated `app_id`/`dt`-partitioned ZSTD Parquet files into `.demo-out/parquet/`, and runs the 0.1% loss reconciliation gate.
+
+### Full workspace verification
+
 **Requirements:**
 
 - Node 22.23.5 (pinned in `.nvmrc`). `engines` accepts `>=22.12.0`, but Node 22.11 fails with a `require(esm)` error from `cookie@2` when running the Fastify tests.
@@ -118,6 +141,7 @@ make check         # lint + typecheck + test + synth, the same steps CI runs
 | `make helm-lint` | Lints, unit-tests, and renders the chart against each environment's values (needs helm) |
 | `make format` | Biome formatting and safe fixes |
 | `make jobs-check` | Python jobs and DAGs: ruff check and format, `py_compile` on the DAGs, pytest (needs uv) |
+| `make demo` | Runs local DuckDB counts, ZSTD Parquet export, and reconciliation on `examples/` |
 | `make check` | Everything CI runs for the TypeScript and CDK side: lint, typecheck, test, synth |
 | `make clean` | Removes `dist` and `cdk.out`, keeps `node_modules` |
 
@@ -131,7 +155,7 @@ Verified on 2026-12-10. Unless marked "on CI", results come from a local run on 
 
 | Item | Result | How it was checked | Next action |
 |---|---|---|---|
-| Lint (Biome, 90 files) | Pass | `pnpm lint`. The local `jobs/.venv` is excluded in `biome.json`. | None |
+| Lint (Biome, 92 files) | Pass | `pnpm lint`. The local `jobs/.venv` is excluded in `biome.json`. | None |
 | Strict typecheck | Pass, 0 errors | `pnpm typecheck` | None |
 | Unit and infra tests | Pass: 361 tests | `make check` (`pnpm test`) on Node 22.23.5: event-contract 32, client-sdk 39, ingest 61, analyst-api 106, infra 123 | None |
 | Python jobs (`jobs/`) | Pass: 39 tests, ruff clean | `make jobs-check` (ruff check and format, py_compile on the DAGs, pytest). Runs in CI as the `jobs` job in `ci.yml`. Not part of `make check`. | Run the Glue job on dev (see gap 19) |
