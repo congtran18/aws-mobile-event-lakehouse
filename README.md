@@ -9,6 +9,29 @@ A reference monorepo for a mobile event pipeline on AWS: ingest over HTTP (API G
 
 The repository can be tested and exercised locally without an AWS account: run `make demo` to aggregate, deduplicate, export ZSTD Parquet, and reconcile sample mobile events via DuckDB in seconds, or run `make check`, `make jobs-check`, and credential-free `cdk synth`. Live AWS resources are not deployed; every AWS-runtime assumption and 24 remaining items are documented under [Verification status](#verification-status) and [Remaining gaps](#remaining-gaps).
 
+## Try it locally in 5 seconds (no AWS account)
+
+Run the Bronze-to-Parquet batch pipeline locally against sample mobile events (including an across-midnight retry duplicate per [ADR 0008](docs/adr/0008-downstream-dedupe-and-partition-time.md)):
+
+```bash
+git clone https://github.com/congtran18/aws-mobile-event-lakehouse.git
+cd aws-mobile-event-lakehouse
+make demo
+```
+
+```text
+1) Distinct events per app & UTC day (Bronze -> DuckDB):
+android_shop 2026-12-11 1
+ios_shop 2026-12-10 3
+ios_shop 2026-12-11 1
+
+2) Exporting deduplicated, partitioned ZSTD Parquet (ADR 0008):
+wrote 4 rows to ../.demo-out/parquet
+
+3) Checking accepted vs landed counts (0.1% loss threshold):
+reconciliation passed: no loss above threshold
+```
+
 ## Overview
 
 - **Serverless ingest:** API Gateway → WAF → Lambda → Firehose → S3 (JSON lines, partitioned by `app_id` and `dt`). There are no servers to operate.
@@ -98,17 +121,7 @@ The data flow, security boundaries, and GitOps flow are described in [docs/archi
 
 ## Getting started
 
-### Quick local demo (DuckDB, no AWS account needed)
-
-Run the Bronze-to-Parquet batch pipeline locally on sample mobile events (including an across-midnight retry duplicate per [ADR 0008](docs/adr/0008-downstream-dedupe-and-partition-time.md)):
-
-```bash
-git clone https://github.com/congtran18/aws-mobile-event-lakehouse.git
-cd aws-mobile-event-lakehouse
-make demo
-```
-
-This installs `mel-jobs` cleanly via `uv`, prints daily distinct counts, exports deduplicated `app_id`/`dt`-partitioned ZSTD Parquet files into `.demo-out/parquet/`, and runs the 0.1% loss reconciliation gate.
+For the 5-second DuckDB demo (no AWS account or Node setup needed), see [Try it locally in 5 seconds](#try-it-locally-in-5-seconds-no-aws-account).
 
 ### Full workspace verification
 
