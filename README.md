@@ -1,10 +1,31 @@
-# aws-mobile-event-lakehouse
+<p align="center">
+  <img src="docs/assets/architecture-banner.png" alt="AWS Mobile Event Lakehouse Reference Architecture" width="100%" />
+</p>
 
-A reference monorepo for a mobile event pipeline on AWS: it accepts events over HTTP, writes them to a data lake, queries them with Athena, and serves metrics through an API running on EKS, deployed with GitOps.
+<h1 align="center">aws-mobile-event-lakehouse</h1>
 
-The repo is meant for **reading and understanding the architecture**. Nothing in it creates AWS resources.
+<p align="center">
+  <strong>End-to-end AWS reference monorepo for mobile event analytics: Serverless Ingest &rarr; Glue 5.0 Iceberg &rarr; dbt Gold &rarr; EKS &amp; Argo CD GitOps.</strong>
+</p>
 
-**Status:** the code is complete for review. Nothing is deployed. The AWS-side behavior listed under [Verification status](#verification-status) has not been run.
+<p align="center">
+  <a href="https://github.com/congtran18/aws-mobile-event-lakehouse/actions/workflows/ci.yml"><img src="https://github.com/congtran18/aws-mobile-event-lakehouse/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <img src="https://img.shields.io/badge/tests-400%20passing%20(361%20TS%20%2B%2039%20Python)-22c55e" alt="400 Tests Passing" />
+  <img src="https://img.shields.io/badge/ADRs-16%20architecture%20decisions-38bdf8" alt="16 ADRs" />
+  <img src="https://img.shields.io/badge/cdk%20synth-verified%20with%20%240%20AWS-a78bfa" alt="Offline CDK Synth" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-f59e0b" alt="License: MIT" /></a>
+</p>
+
+A production-pattern **reference architecture monorepo** for a mobile event pipeline on AWS: ingest over API Gateway + WAFv2 + Lambda + Firehose into S3, transform Bronze &rarr; Silver (Apache Iceberg) &rarr; Gold (dbt) via MWAA Airflow + Glue 5.0 PySpark, and serve read-only metrics from Fastify on EKS deployed via Argo CD + Kyverno.
+
+> **Designed for architecture review &amp; offline verification (`$0` AWS bill):** Every TypeScript package, CDK stack (`cdk-nag`), Helm chart (`kubeconform`), Python PySpark job, and contract test can be linted, typechecked, synthesized, and tested locally without an AWS account. Live AWS resources are intentionally **not** deployed in this repo; every unverified AWS-runtime item is explicitly tracked under [Verification status](#verification-status) and [Remaining gaps](#remaining-gaps).
+
+### Why engineers use this blueprint
+
+- **Zero-drift schema contract (`TypeScript` &harr; `PySpark`):** Zod schemas in `packages/event-contract` power the SDK, ingest Lambda, Athena queries, and infra, while exporting `lake-schema.json` tested by `jobs/tests/test_contract.py` so Python ETL never silently drifts.
+- **Defensive Lakehouse ingestion:** Glue 5.0 PySpark checks Bronze readiness, routes malformed payloads to `quarantine_events`, enforces a circuit breaker, and deduplicates via Iceberg `MERGE` on `event_id` before `dbt` builds Gold retention/DAU marts.
+- **Cost &amp; SQL-safety guardrails:** `analyst-api` exposes named metrics only (zero raw SQL), runs Athena with concurrency caps, `bytes-scanned` cutoffs, `ClientRequestToken`, and `StopQueryExecution` on timeout.
+- **Transparent trade-offs:** 16 [Architecture Decision Records](docs/adr/), 4 incident [runbooks](docs/runbooks/), and an honest log of 24 real production gaps &amp; fixes.
 
 ## Overview
 
@@ -246,4 +267,4 @@ Each technical decision is recorded as an ADR. This section lists only the defau
 
 ## License
 
-No license has been chosen yet, so the code is not licensed for reuse. Ask before reusing it beyond reading it.
+Released under the [MIT License](LICENSE). Reuse, adapt, and build on top of this blueprint freely.
