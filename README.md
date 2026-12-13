@@ -1,7 +1,7 @@
 # aws-mobile-event-lakehouse
 
 [![CI](https://github.com/congtran18/aws-mobile-event-lakehouse/actions/workflows/ci.yml/badge.svg)](https://github.com/congtran18/aws-mobile-event-lakehouse/actions/workflows/ci.yml)
-[![License: MIT](LICENSE)](https://img.shields.io/badge/license-MIT-blue.svg)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 ![AWS Mobile Event Lakehouse Architecture](docs/assets/architecture-banner.png)
 
