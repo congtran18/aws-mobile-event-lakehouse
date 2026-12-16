@@ -33,7 +33,7 @@ After each initial environment deploy, send a test alarm (`aws cloudwatch set-al
 
 With no data, the alarm does not fire (`notBreaching`), because no traffic is not an incident.
 
-**The topic has no recipients yet.** Add a subscriber after deploy, for example `aws sns subscribe --topic-arn <ARN> --protocol email --notification-endpoint <on-call address>`. Without a subscriber, the alarm changes state but nobody is notified.
+**Alarm subscribers:** Set `StageConfig.ingest.alarmEmail` or subscribe an endpoint via `aws sns subscribe --topic-arn <ARN> --protocol email --notification-endpoint <on-call address>` so alerts reach on-call.
 
 ## Response steps
 

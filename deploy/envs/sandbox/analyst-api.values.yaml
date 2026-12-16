@@ -27,6 +27,6 @@ networkPolicy:
   allowedCidrs:
     - 10.20.0.0/16
 
-# Internal ALB is not wired yet: the AWS Load Balancer Controller is a planned platform add-on.
+# Internal ALB ingress is disabled; traffic stays internal via ClusterIP and NetworkPolicy.
 ingress:
   enabled: false

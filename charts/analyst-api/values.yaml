@@ -97,7 +97,7 @@ service:
 ingress:
   enabled: false
   className: alb
-  # Internal ALB only. The AWS Load Balancer Controller is not installed by this repo yet, so keep this off.
+  # Internal ALB only. Keep disabled unless AWS Load Balancer Controller is provisioned in the cluster.
   annotations: {}
 
 networkPolicy:

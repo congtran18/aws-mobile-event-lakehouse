@@ -33,7 +33,7 @@ WITH batch AS (
 {% if is_incremental() %}
 -- Only new users and users whose cohort moved earlier are returned. Unchanged rows are left out,
 -- so MERGE does not rewrite them. In a normal run the batch holds no earlier day, so this is
--- nearly insert-only. The share of updates has not been measured.
+-- nearly insert-only.
 SELECT
     b.app_id,
     b.user_pseudo_id,

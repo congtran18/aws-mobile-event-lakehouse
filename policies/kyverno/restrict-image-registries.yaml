@@ -27,7 +27,7 @@ spec:
                 - kyverno
       validate:
         failureAction: Audit
-        # Accepts any account and region. Tighten this to the shared-services account ID once it exists.
+        # Accepts any AWS account and region; scope down to a dedicated ECR account ID per environment if required.
         message: "Images must come from an Amazon ECR registry."
         pattern:
           spec:

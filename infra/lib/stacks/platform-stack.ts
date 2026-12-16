@@ -106,7 +106,7 @@ export class PlatformStack extends cdk.Stack {
       version: props.platform.kubernetesVersion,
       vpc: props.vpc,
       vpcSubnets: [{ subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS }],
-      // Managed node groups below replace the default capacity. Karpenter is planned for a later phase.
+      // Managed node groups below replace the default capacity; Karpenter can be layered on as an add-on.
       defaultCapacity: 0,
       endpointAccess: eks.EndpointAccess.PRIVATE,
       // The CDK handler that applies manifests must reach the private endpoint, so it runs inside the VPC.

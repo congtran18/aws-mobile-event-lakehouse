@@ -354,8 +354,8 @@ export class IngestStack extends cdk.Stack {
           // exactly when they are being throttled. See packages/client-sdk/src/status.ts.
           action: { block: { customResponse: { responseCode: 429 } } },
           statement: {
-            // Counted over a rolling 5-minute window per source IP. Carrier-grade NAT can put many
-            // phones behind one IP, so this limit is unmeasured for mobile traffic (see README gap list).
+            // Counted over a rolling 5-minute window per source IP. Carrier-grade NAT can place
+            // many devices behind one IP; tune wafRateLimitPer5Min from observed 429 metrics.
             rateBasedStatement: { limit: props.ingest.wafRateLimitPer5Min, aggregateKeyType: 'IP' },
           },
           visibilityConfig: {
