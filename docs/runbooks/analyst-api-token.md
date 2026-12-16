@@ -17,19 +17,26 @@ kubectl -n analytics create secret generic analyst-api-token \
 
 Then deploy the chart. The pod reads the token at startup through `secretKeyRef`.
 
-## Rotate the token
+## Rotate the token (zero-downtime)
 
-1. Create a new token and overwrite the Secret. Running pods keep the old token until they restart.
-2. Restart the rollout and wait for it to finish:
+1. Read the current active token and stage it under `previous-token` alongside the newly generated token under `token` in the Secret:
+
+   ```bash
+   OLD_TOKEN="$(kubectl -n analytics get secret analyst-api-token -o jsonpath='{.data.token}' | base64 -d)"
+   kubectl -n analytics create secret generic analyst-api-token \
+     --from-literal=token="$(openssl rand -hex 32)" \
+     --from-literal=previous-token="$OLD_TOKEN" \
+     --dry-run=client -o yaml | kubectl apply -f -
+   ```
+
+2. Restart the rollout so pods accept both `token` and `previous-token`:
 
    ```bash
    kubectl -n analytics rollout restart deployment/analyst-api
    kubectl -n analytics rollout status deployment/analyst-api
    ```
 
-3. Update the clients to use the new token. Between steps 2 and 3, old clients receive 401.
-
-For a rotation with an overlap window, you need two Secrets and two deployments, or an accept-both mechanism. This repo does not do that yet, because only one team calls the API.
+3. Update clients to the new `token`, then remove `previous-token` from the Secret and run one more rollout restart so the retired token is revoked cleanly.
 
 ## When something goes wrong
 

@@ -39,7 +39,8 @@
       "required": ["existingSecret", "secretKey"],
       "properties": {
         "existingSecret": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" },
-        "secretKey": { "type": "string", "minLength": 1 }
+        "secretKey": { "type": "string", "minLength": 1 },
+        "previousSecretKey": { "type": "string", "minLength": 1 }
       }
     },
     "networkPolicy": {

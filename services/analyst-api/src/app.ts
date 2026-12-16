@@ -17,6 +17,8 @@ export interface AppDeps {
    * Required, with no default, so a deployment cannot run without it.
    */
   apiToken: string;
+  /** Optional previous token accepted alongside `apiToken` during zero-downtime rotation. */
+  previousApiToken?: string;
   /** Turn on in production so Fastify emits structured request logs. */
   logger?: boolean;
   /** Athena queries this pod may run at once. Extra requests get 503 busy. */
@@ -159,14 +161,26 @@ export function toMetricResponse(request: MetricRequest, rows: Row[]) {
   };
 }
 
+function sha256(value: string): Buffer {
+  return createHash('sha256').update(value).digest();
+}
+
 /**
  * Compares SHA-256 digests, not the raw strings. Both digests are always 32 bytes, so
  * `timingSafeEqual` runs in the same time whatever the presented token's length.
+ * Evaluates every active digest so dual-token rotation does not short-circuit timing.
  */
-function bearerMatches(header: string | undefined, expectedDigest: Buffer): boolean {
+function bearerMatches(header: string | undefined, expectedDigests: readonly Buffer[]): boolean {
   const presented = BEARER.exec(header ?? '')?.[1];
   if (presented === undefined) return false;
-  return timingSafeEqual(createHash('sha256').update(presented).digest(), expectedDigest);
+  const presentedDigest = sha256(presented);
+  let matched = false;
+  for (const expected of expectedDigests) {
+    if (timingSafeEqual(presentedDigest, expected)) {
+      matched = true;
+    }
+  }
+  return matched;
 }
 
 export function buildApp(deps: AppDeps): FastifyInstance {
@@ -179,12 +193,15 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     connectionTimeout: 10_000,
   });
 
-  const expectedDigest = createHash('sha256').update(deps.apiToken).digest();
+  const expectedDigests = [sha256(deps.apiToken)];
+  if (deps.previousApiToken !== undefined) {
+    expectedDigests.push(sha256(deps.previousApiToken));
+  }
   const limiter = new ConcurrencyLimit(deps.maxConcurrent ?? DEFAULT_MAX_CONCURRENT);
   // Fail closed: any route that is not a probe needs the token, including unknown paths.
   app.addHook('onRequest', async (request, reply) => {
     if (PROBE_ROUTES.has(request.routeOptions.url ?? '')) return;
-    if (!bearerMatches(request.headers.authorization, expectedDigest)) {
+    if (!bearerMatches(request.headers.authorization, expectedDigests)) {
       return reply.code(401).header('www-authenticate', 'Bearer').send({ error: 'unauthorized' });
     }
   });

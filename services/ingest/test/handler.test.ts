@@ -139,12 +139,19 @@ describe('POST /v1/events/batch', () => {
   const events = Array.from({ length: 3 }, (_, i) => eventAt(i));
 
   it('stores all events in order and returns the accepted count', async () => {
-    const { handler, sink } = setup();
+    const { handler, sink, logger } = setup();
 
     const res = await handler(apiEvent(json({ events }), { resource: BATCH }));
 
     expect(res.statusCode).toBe(202);
     expect(JSON.parse(res.body as string)).toEqual({ status: 'accepted', accepted: 3 });
+    expect(logger.info).toHaveBeenCalledWith('batch_accepted', {
+      requestId: 'req-1',
+      dt: '2026-06-01',
+      events: 3,
+      records: 1,
+      app_counts: { [events[0]?.app_id ?? '']: 3 },
+    });
     const [records] = sink.writeRecords.mock.calls[0] ?? [];
     const lines = linesWritten(records ?? []);
     expect(lines.map((line) => line.event_id)).toEqual(events.map((event) => event.event_id));

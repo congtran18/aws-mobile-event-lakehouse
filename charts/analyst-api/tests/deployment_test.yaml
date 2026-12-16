@@ -70,6 +70,15 @@ tests:
               secretKeyRef:
                 name: analyst-api-token
                 key: token
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ANALYST_API_PREVIOUS_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: analyst-api-token
+                key: previous-token
+                optional: true
 
   - it: caps concurrent Athena queries per pod at the chart default
     asserts:

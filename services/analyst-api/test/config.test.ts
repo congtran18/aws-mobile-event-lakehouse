@@ -73,4 +73,14 @@ describe('loadConfig', () => {
     expect(error).toContain('ANALYST_API_TOKEN');
     expect(error).not.toContain(short);
   });
+
+  it('accepts an optional previous token for zero-downtime rotation and rejects weak ones', () => {
+    const prev = 'p'.repeat(40);
+    expect(
+      loadConfig({ ...base, ANALYST_API_PREVIOUS_TOKEN: prev }).ANALYST_API_PREVIOUS_TOKEN,
+    ).toBe(prev);
+    expect(() => loadConfig({ ...base, ANALYST_API_PREVIOUS_TOKEN: 'too-short' })).toThrow(
+      /ANALYST_API_PREVIOUS_TOKEN/,
+    );
+  });
 });

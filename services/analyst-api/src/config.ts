@@ -28,6 +28,11 @@ const ConfigSchema = z.object({
    * 32 characters is the floor, which a random 128-bit hex string clears.
    */
   ANALYST_API_TOKEN: z.string().min(32).max(512),
+  /**
+   * Optional previous bearer token accepted during zero-downtime secret rotation.
+   * When present, must satisfy the same strength bounds as ANALYST_API_TOKEN.
+   */
+  ANALYST_API_PREVIOUS_TOKEN: z.string().min(32).max(512).optional(),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;

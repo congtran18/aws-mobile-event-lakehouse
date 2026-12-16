@@ -25,6 +25,9 @@ const app = buildApp({
   database: config.ATHENA_DATABASE,
   curatedDatabase: config.ATHENA_CURATED_DATABASE,
   apiToken: config.ANALYST_API_TOKEN,
+  ...(config.ANALYST_API_PREVIOUS_TOKEN !== undefined
+    ? { previousApiToken: config.ANALYST_API_PREVIOUS_TOKEN }
+    : {}),
   maxConcurrent: config.ATHENA_MAX_CONCURRENCY,
   logger: true,
 });

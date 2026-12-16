@@ -31,6 +31,15 @@ export interface DropReport {
   readonly status: number | null;
 }
 
+/**
+ * Optional synchronous persistence hook (e.g., SQLite, MMKV, or localStorage) so unsent
+ * events survive app restarts. Storage failures never interrupt in-memory queuing or delivery.
+ */
+export interface EventStorage {
+  load(): readonly unknown[];
+  save(events: readonly AppEvent[]): void;
+}
+
 export interface EventQueueOptions {
   /** Base URL of the ingest API, without a trailing path. */
   readonly baseUrl: string;
@@ -44,6 +53,7 @@ export interface EventQueueOptions {
   readonly maxAttempts?: number;
   /** Upper bound for one HTTP request, so a hung connection cannot stall the queue forever. */
   readonly requestTimeoutMs?: number;
+  readonly storage?: EventStorage;
   readonly onDrop?: (report: DropReport) => void;
 }
 
@@ -91,6 +101,7 @@ export class EventQueue {
   private readonly maxQueued: number;
   private readonly maxAttempts: number;
   private readonly requestTimeoutMs: number;
+  private readonly storage: EventStorage | undefined;
   private readonly onDrop: ((report: DropReport) => void) | undefined;
 
   constructor(options: EventQueueOptions) {
@@ -107,12 +118,16 @@ export class EventQueue {
     this.maxQueued = options.maxQueued ?? DEFAULT_MAX_QUEUED;
     this.maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    this.storage = options.storage;
     this.onDrop = options.onDrop;
     if (!Number.isInteger(this.maxQueued) || this.maxQueued < 1) {
       throw new RangeError('maxQueued must be an integer of at least 1');
     }
     if (!Number.isInteger(this.maxAttempts) || this.maxAttempts < 1) {
       throw new RangeError('maxAttempts must be an integer of at least 1');
+    }
+    if (this.storage) {
+      this.pending = this.hydrate(this.storage);
     }
   }
 
@@ -146,6 +161,7 @@ export class EventQueue {
       this.report('queue_full', 1, null);
     }
     this.pending.push(parsed.data);
+    this.persist();
     return parsed.data.event_id;
   }
 
@@ -249,7 +265,35 @@ export class EventQueue {
   private removeSent(batch: readonly AppEvent[], deferred: readonly AppEvent[]): void {
     const keep = new Set(deferred);
     const done = new Set(batch.filter((event) => !keep.has(event)));
+    if (done.size === 0) return;
     this.pending = this.pending.filter((event) => !done.has(event));
+    this.persist();
+  }
+
+  private hydrate(storage: EventStorage): AppEvent[] {
+    let raw: readonly unknown[];
+    try {
+      raw = storage.load();
+    } catch {
+      return [];
+    }
+    const valid: AppEvent[] = [];
+    for (const item of raw) {
+      const parsed = AppEventSchema.safeParse(item);
+      if (parsed.success && serializedEventBytes(parsed.data) <= MAX_EVENT_BYTES) {
+        valid.push(parsed.data);
+      }
+    }
+    return valid.slice(-this.maxQueued);
+  }
+
+  private persist(): void {
+    if (!this.storage) return;
+    try {
+      this.storage.save([...this.pending]);
+    } catch {
+      // Persistence errors must not disrupt in-memory queuing or delivery.
+    }
   }
 
   /**

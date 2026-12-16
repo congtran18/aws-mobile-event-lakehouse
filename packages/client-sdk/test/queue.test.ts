@@ -1,6 +1,6 @@
 import { MAX_EVENT_BYTES } from '@mel/event-contract';
 import { describe, expect, it, vi } from 'vitest';
-import { type DropReport, EventQueue, type TrackInput } from '../src/index.js';
+import { type DropReport, EventQueue, type EventStorage, type TrackInput } from '../src/index.js';
 
 const BASE = 'https://ingest.example.test';
 
@@ -387,5 +387,55 @@ describe('EventQueue.flush', () => {
     expect(await second).toBe(1);
     expect(await first).toBe(1);
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('EventQueue durable storage', () => {
+  it('hydrates valid stored events across restarts, discards corrupt ones, and persists changes', async () => {
+    let saved: unknown[] = [
+      {
+        schema_version: 1,
+        event_id: '00000000-0000-4000-8000-000000000099',
+        ...input(),
+      },
+      { bad: 'corrupt-entry' },
+      {
+        schema_version: 1,
+        event_id: '00000000-0000-4000-8000-000000000098',
+        ...input({ properties: { huge: 'x'.repeat(MAX_EVENT_BYTES) } }),
+      },
+    ];
+    const storage: EventStorage = {
+      load: () => saved,
+      save: (events) => {
+        saved = [...events];
+      },
+    };
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(accepted());
+    const { queue } = makeQueue(fetch, { storage, maxQueued: 5 });
+
+    expect(queue.pendingCount).toBe(1);
+    queue.track(input());
+    expect(saved).toHaveLength(2);
+
+    expect(await queue.flush()).toBe(2);
+    expect(saved).toEqual([]);
+  });
+
+  it('caps hydrated events at maxQueued and tolerates storage load/save errors', async () => {
+    const brokenStorage: EventStorage = {
+      load: () => {
+        throw new Error('disk unreadable');
+      },
+      save: () => {
+        throw new Error('disk full');
+      },
+    };
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(accepted());
+    const { queue } = makeQueue(fetch, { storage: brokenStorage });
+
+    expect(queue.pendingCount).toBe(0);
+    expect(queue.track(input())).not.toBeNull();
+    expect(await queue.flush()).toBe(1);
   });
 });

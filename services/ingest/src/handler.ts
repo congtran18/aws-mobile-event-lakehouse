@@ -1,3 +1,4 @@
+import type { AppEvent } from '@mel/event-contract';
 import type { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { BATCH_RESOURCE, json, readBody } from './http.js';
 import { packRecords, toLine } from './records.js';
@@ -21,6 +22,14 @@ const RETRY_AFTER_SECONDS = '5';
 
 function logWarning(logger: Logger, requestId: string, warning: Warning): void {
   logger.warn(warning.message, { requestId, ...warning.fields });
+}
+
+function countByApp(events: readonly AppEvent[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const appEvent of events) {
+    counts[appEvent.app_id] = (counts[appEvent.app_id] ?? 0) + 1;
+  }
+  return counts;
 }
 
 /**
@@ -60,11 +69,15 @@ export function createIngestHandler(deps: IngestDeps) {
       );
     }
 
+    const dt = receivedAt.toISOString().slice(0, 10);
+
     if (isBatch) {
       deps.logger.info('batch_accepted', {
         requestId,
+        dt,
         events: events.length,
         records: records.length,
+        app_counts: countByApp(events),
       });
       return json(202, { status: 'accepted', accepted: events.length });
     }
@@ -72,6 +85,7 @@ export function createIngestHandler(deps: IngestDeps) {
     const [appEvent] = events;
     deps.logger.info('event_accepted', {
       requestId,
+      dt,
       event_id: appEvent?.event_id,
       app_id: appEvent?.app_id,
       event_name: appEvent?.event_name,

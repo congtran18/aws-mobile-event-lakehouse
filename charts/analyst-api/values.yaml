@@ -32,9 +32,10 @@ config:
 
 auth:
   # Name of a Secret in the same namespace, created out of band and never committed. It must hold the
-  # bearer token under `secretKey`. The pod refuses to start without it. See docs/adr/0011 and docs/runbooks/analyst-api-token.md.
+  # bearer token under `secretKey`. Optional `previousSecretKey` enables zero-downtime rotation.
   existingSecret: analyst-api-token
   secretKey: token
+  previousSecretKey: previous-token
 
 probes:
   liveness:

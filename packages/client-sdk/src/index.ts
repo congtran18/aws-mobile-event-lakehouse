@@ -3,6 +3,7 @@ export {
   type DropReport,
   EventQueue,
   type EventQueueOptions,
+  type EventStorage,
   type TrackInput,
 } from './queue.js';
 export {

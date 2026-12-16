@@ -65,6 +65,14 @@ spec:
                 secretKeyRef:
                   name: {{ required "auth.existingSecret is required" .Values.auth.existingSecret | quote }}
                   key: {{ .Values.auth.secretKey | quote }}
+            {{- if .Values.auth.previousSecretKey }}
+            - name: ANALYST_API_PREVIOUS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "auth.existingSecret is required" .Values.auth.existingSecret | quote }}
+                  key: {{ .Values.auth.previousSecretKey | quote }}
+                  optional: true
+            {{- end }}
           livenessProbe:
             httpGet:
               path: {{ .Values.probes.liveness.path }}

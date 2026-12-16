@@ -341,6 +341,34 @@ describe('authentication', () => {
     expect(res.body).not.toContain(TOKEN);
   });
 
+  it('accepts both current and previous token during zero-downtime rotation', async () => {
+    const previousToken = 'p'.repeat(40);
+    const runner = fakeRunner();
+    const app = buildApp({
+      runner,
+      database: DATABASE,
+      curatedDatabase: CURATED_DATABASE,
+      apiToken: TOKEN,
+      previousApiToken: previousToken,
+    });
+
+    const currentRes = await app.inject({ method: 'GET', url: ok, headers: AUTH });
+    const prevRes = await app.inject({
+      method: 'GET',
+      url: ok,
+      headers: { authorization: `Bearer ${previousToken}` },
+    });
+    const badRes = await app.inject({
+      method: 'GET',
+      url: ok,
+      headers: { authorization: `Bearer ${'z'.repeat(40)}` },
+    });
+
+    expect(currentRes.statusCode).toBe(200);
+    expect(prevRes.statusCode).toBe(200);
+    expect(badRes.statusCode).toBe(401);
+  });
+
   it('applies to unknown paths too, so a probe-like path cannot skip the check', async () => {
     const { app } = setup();
 
