@@ -4,9 +4,10 @@ sources:
   - name: curated
     schema: "{{ env_var('MEL_CURATED_DATABASE', 'mel_prod_curated') }}"
     loaded_at_field: received_at_ts
+    # Daily batch DAG runs at 01:00 UTC; 26h/36h thresholds avoid false alerts between daily runs.
     freshness:
-      warn_after: { count: 6, period: hour }
-      error_after: { count: 24, period: hour }
+      warn_after: { count: 26, period: hour }
+      error_after: { count: 36, period: hour }
     tables:
       - name: silver_events
         description: Deduplicated Iceberg Silver events partitioned by days(received_at_ts).

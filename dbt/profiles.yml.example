@@ -1,14 +1,34 @@
-# Copy to ~/.dbt/profiles.yml and replace placeholders before running dbt against AWS Athena.
+# Copy to ~/.dbt/profiles.yml and configure environment variables or replace defaults before running dbt against AWS Athena.
 mel_athena:
-  target: prod
+  target: "{{ env_var('MEL_STAGE', 'prod') }}"
   outputs:
+    sandbox:
+      type: athena
+      s3_staging_dir: "s3://{{ env_var('MEL_RESULTS_BUCKET', 'mel-sandbox-results') }}/dbt-staging/"
+      s3_data_dir: "s3://{{ env_var('MEL_CURATED_BUCKET', 'mel-sandbox-curated') }}/gold/"
+      region_name: "{{ env_var('AWS_REGION', 'ap-southeast-1') }}"
+      database: awsdatacatalog
+      schema: "{{ env_var('MEL_CURATED_DATABASE', 'mel_sandbox_curated') }}"
+      work_group: "{{ env_var('MEL_ATHENA_WORKGROUP', 'mel-sandbox-analytics') }}"
+      threads: 4
+      num_retries: 3
+    dev:
+      type: athena
+      s3_staging_dir: "s3://{{ env_var('MEL_RESULTS_BUCKET', 'mel-dev-results') }}/dbt-staging/"
+      s3_data_dir: "s3://{{ env_var('MEL_CURATED_BUCKET', 'mel-dev-curated') }}/gold/"
+      region_name: "{{ env_var('AWS_REGION', 'ap-southeast-1') }}"
+      database: awsdatacatalog
+      schema: "{{ env_var('MEL_CURATED_DATABASE', 'mel_dev_curated') }}"
+      work_group: "{{ env_var('MEL_ATHENA_WORKGROUP', 'mel-dev-analytics') }}"
+      threads: 4
+      num_retries: 3
     prod:
       type: athena
-      s3_staging_dir: s3://mel-prod-results/dbt-staging/
-      s3_data_dir: s3://mel-prod-curated/gold/
-      region_name: ap-southeast-1
+      s3_staging_dir: "s3://{{ env_var('MEL_RESULTS_BUCKET', 'mel-prod-results') }}/dbt-staging/"
+      s3_data_dir: "s3://{{ env_var('MEL_CURATED_BUCKET', 'mel-prod-curated') }}/gold/"
+      region_name: "{{ env_var('AWS_REGION', 'ap-southeast-1') }}"
       database: awsdatacatalog
-      schema: mel_prod_curated
-      work_group: mel-prod-analytics
+      schema: "{{ env_var('MEL_CURATED_DATABASE', 'mel_prod_curated') }}"
+      work_group: "{{ env_var('MEL_ATHENA_WORKGROUP', 'mel-prod-analytics') }}"
       threads: 4
       num_retries: 3

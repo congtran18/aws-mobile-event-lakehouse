@@ -23,7 +23,9 @@ log = logging.getLogger(__name__)
 STAGE = os.environ.get("MEL_STAGE", "prod")
 BRONZE_BUCKET = os.environ.get("MEL_LAKE_BUCKET", f"mel-{STAGE}-lake")
 CURATED_BUCKET = os.environ.get("MEL_CURATED_BUCKET", f"mel-{STAGE}-curated")
+RESULTS_BUCKET = os.environ.get("MEL_RESULTS_BUCKET", f"mel-{STAGE}-results")
 CURATED_DATABASE = os.environ.get("MEL_CURATED_DATABASE", f"mel_{STAGE}_curated")
+ATHENA_WORKGROUP = os.environ.get("MEL_ATHENA_WORKGROUP", f"mel-{STAGE}-analytics")
 GLUE_SILVER_JOB = os.environ.get("MEL_GLUE_SILVER_JOB", f"mel-{STAGE}-silver-etl")
 AWS_REGION = os.environ.get("AWS_REGION", "ap-southeast-1")
 LOOKBACK_DAYS = 3
@@ -137,16 +139,23 @@ with DAG(
     # as_of_date comes from the window, so a backfill rebuilds the Gold window it names.
     # append_env=True keeps PATH, HOME, and the AWS credential and region variables. Without it,
     # env replaces the whole inherited environment.
+    dbt_env = {
+        "MEL_CURATED_DATABASE": CURATED_DATABASE,
+        "MEL_CURATED_BUCKET": CURATED_BUCKET,
+        "MEL_RESULTS_BUCKET": RESULTS_BUCKET,
+        "MEL_ATHENA_WORKGROUP": ATHENA_WORKGROUP,
+        "AWS_REGION": AWS_REGION,
+    }
+
     dbt_gold = BashOperator(
         task_id="run_dbt_gold_marts",
         bash_command=(
             "cd /usr/local/airflow/dags/dbt && "
-            'dbt build --target prod --vars \'{"lookback_days": {{ params.lookback_days }}, '
+            f"dbt build --target {STAGE} --vars "
+            '\'{"lookback_days": {{ params.lookback_days }}, '
             "\"as_of_date\": \"{{ ti.xcom_pull(task_ids='resolve_window')['window_end'] }}\"}'"
         ),
-        env={
-            "MEL_CURATED_DATABASE": CURATED_DATABASE,
-        },
+        env=dbt_env,
         append_env=True,
         sla=timedelta(hours=2),
     )
@@ -159,11 +168,9 @@ with DAG(
         trigger_rule="all_done",
         bash_command=(
             "cd /usr/local/airflow/dags/dbt && "
-            "dbt source freshness --target prod --select source:curated.silver_events"
+            f"dbt source freshness --target {STAGE} --select source:curated.silver_events"
         ),
-        env={
-            "MEL_CURATED_DATABASE": CURATED_DATABASE,
-        },
+        env=dbt_env,
         append_env=True,
         sla=timedelta(hours=2),
     )

@@ -15,6 +15,8 @@ DAGS_DIR = Path(__file__).resolve().parents[2] / "dags"
 
 
 class _DummyStub:
+    edges: list[tuple[str | None, str | None]] = []
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         self.args = args
         self.kwargs = kwargs
@@ -26,10 +28,13 @@ class _DummyStub:
         return None
 
     def __rshift__(self, other: Any) -> Any:
+        _DummyStub.edges.append(
+            (self.kwargs.get("task_id"), getattr(other, "kwargs", {}).get("task_id"))
+        )
         return other
 
 
-def _load_lakehouse_dag(monkeypatch: pytest.MonkeyPatch, s3_hook_cls: type[Any]) -> Any:
+def _install_airflow_stubs(monkeypatch: pytest.MonkeyPatch, s3_hook_cls: type[Any]) -> None:
     airflow = types.ModuleType("airflow")
     airflow.DAG = _DummyStub  # type: ignore[attr-defined]
     models_param = types.ModuleType("airflow.models.param")
@@ -66,8 +71,13 @@ def _load_lakehouse_dag(monkeypatch: pytest.MonkeyPatch, s3_hook_cls: type[Any])
         monkeypatch.setitem(sys.modules, name, mod)
 
     monkeypatch.syspath_prepend(str(DAGS_DIR))
-    sys.modules.pop("lakehouse_silver_gold", None)
-    return importlib.import_module("lakehouse_silver_gold")
+
+
+def _load_dag(module_name: str, monkeypatch: pytest.MonkeyPatch, s3_hook_cls: type[Any]) -> Any:
+    _DummyStub.edges = []
+    _install_airflow_stubs(monkeypatch, s3_hook_cls)
+    sys.modules.pop(module_name, None)
+    return importlib.import_module(module_name)
 
 
 class _StubS3Hook:
@@ -91,7 +101,7 @@ class _FakeTI:
 
 
 def test_compute_window_and_bronze_short_circuit(monkeypatch: pytest.MonkeyPatch) -> None:
-    dag_mod = _load_lakehouse_dag(monkeypatch, _StubS3Hook)
+    dag_mod = _load_dag("lakehouse_silver_gold", monkeypatch, _StubS3Hook)
 
     window = dag_mod.compute_window(
         params={"lookback_days": 3},
@@ -109,3 +119,22 @@ def test_compute_window_and_bronze_short_circuit(monkeypatch: pytest.MonkeyPatch
 
     _StubS3Hook.objects = {"events/app_id=ios_shop/dt=2026-12-09/": ["part-0.gz"]}
     assert dag_mod.bronze_has_data_in_window(ti=_FakeTI(window)) is True
+
+
+def test_lakehouse_dag_respects_mel_stage_for_dbt_target(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MEL_STAGE", "dev")
+    dag_mod = _load_dag("lakehouse_silver_gold", monkeypatch, _StubS3Hook)
+
+    assert "--target dev" in dag_mod.dbt_gold.kwargs["bash_command"]
+    assert "--target dev" in dag_mod.dbt_freshness.kwargs["bash_command"]
+    assert dag_mod.dbt_gold.kwargs["env"]["MEL_CURATED_DATABASE"] == "mel_dev_curated"
+    assert dag_mod.dbt_gold.kwargs["env"]["MEL_ATHENA_WORKGROUP"] == "mel-dev-analytics"
+
+
+def test_iceberg_maintenance_serializes_shared_glue_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    _load_dag("iceberg_maintenance", monkeypatch, _StubS3Hook)
+
+    assert (
+        "compact_and_expire_silver_events",
+        "compact_and_expire_quarantine_events",
+    ) in _DummyStub.edges

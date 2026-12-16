@@ -59,3 +59,6 @@ with DAG(
             "--quarantine-retention-days": "90",
         },
     )
+
+    # Both tasks share GLUE_MAINT_JOB (maxConcurrentRuns=1 in PipelineStack), so serialize them.
+    compact_silver >> compact_quarantine
