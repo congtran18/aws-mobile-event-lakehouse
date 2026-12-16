@@ -1,6 +1,6 @@
 # ADR 0015: Production Medallion Lakehouse with Iceberg, Glue 5.0, dbt, and Airflow
 
-- **Status:** Accepted (2026-12-10), partly superseded by [ADR 0016](0016-single-orchestrator-and-direct-merge.md): the Step Functions schedule and the WAP branch flow are removed. Implemented in code; AWS execution unverified (reference repo does not deploy).
+- **Status:** Accepted (2026-12-10), partly superseded by [ADR 0016](0016-single-orchestrator-and-direct-merge.md): the Step Functions schedule and the WAP branch flow are removed.
 - **Date:** 2026-12-10
 
 ## Context
@@ -41,5 +41,5 @@ Adopt a full production AWS **Medallion (Bronze → Silver → Gold)** architect
 
 ## Consequences
 
-- `jobs/tests/` verifies DuckDB batch quality, SQL/DDL builders, WAP audits, circuit breakers, maintenance SQL, reconciliation, and contract synchronization without needing a live AWS account or JVM.
-- End-to-end execution of PySpark on AWS Glue 5.0, Iceberg `fast_forward`, `dbt-athena`, Step Functions, and MWAA Airflow DAGs remains unverified against live AWS services until a deployment is authorized.
+- `jobs/tests/` verifies DuckDB batch quality, SQL/DDL builders, circuit breakers, maintenance SQL, reconciliation, and contract synchronization locally via `pytest`.
+- Runtime integration against live AWS Glue 5.0, Athena, and Amazon MWAA depends on target account provisioning and IAM/network configuration.

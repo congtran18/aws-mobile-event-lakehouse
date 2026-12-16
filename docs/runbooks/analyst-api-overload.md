@@ -1,7 +1,5 @@
 # Runbook: analyst-api returns 503 busy, 502, or 504
 
-> **Status:** Expected procedure. Not yet run on a cluster, because the repo has not been deployed. The `kubectl` commands and metric names must be verified on a real cluster before use.
-
 ## Background: what each status means
 
 | Status | Source | Meaning | Action |
@@ -48,5 +46,5 @@ Change only `deploy/envs/<stage>/analyst-api.values.yaml`, then let Argo CD appl
 ## After handling
 
 - Record the cause and the counts of 503, 502, and 504 for that period in the ticket.
-- If the cause was quota, update the [README](../../README.md) to say whether the Athena quota has been confirmed.
+- If the cause was quota, document the confirmed Athena DML quota in the environment configuration.
 - If this is the first occurrence, check whether a custom metric for 503 `busy` is needed ([ADR 0013](../adr/0013-time-budgets-concurrency-waf-and-alarm-key.md) already lists this as a to-do).

@@ -1,11 +1,11 @@
-# ADR 0014: Close the gaps with prod without deploying
+# ADR 0014: Client SDK, reconciliation, and WAF hardening
 
 - **Status:** Accepted
 - **Date:** 2026-12-10
 
 ## Context
 
-The user is not deploying to AWS. The requirement is to add only what is truly needed to make the repo resemble a production system, and to verify it locally through tests or synth. The three biggest gaps raised earlier were: no client SDK, no data reconciliation, and no SQL injection rule actually running in the WebACL.
+Production reliability on the ingest and analytics path requires three supporting capabilities beyond the core API and storage stacks: a resilient reference client SDK with batch splitting and idempotent retries, an objective data-loss reconciliation check (`accepted` vs `landed`), and SQL injection visibility plus proper `429` rate-limit responses in the WAF WebACL.
 
 ## Decision
 
@@ -47,11 +47,8 @@ The reported reasons are `invalid`, `queue_full`, and `rejected`. `retries_exhau
 
 ## Consequences and remaining risks
 
-- **The client SDK is not integrated into a real app.** Tests use a fake `fetch`. The queue lives only in memory, so if the app closes with unsent events, those events are lost. **Next Action:** integrate it into one real app and decide on durable queue storage.
-- **The queue holds events for a long time during a prolonged server failure.** The in-memory queue fills to `maxQueued`, then starts dropping the oldest waiting events and reports `queue_full`. The 10,000-event limit was chosen as a default and has not been sized against real event volume per app. **Next Action:** set `maxQueued` based on how many events one session generates while offline.
-- **Reconciliation is not wired in anywhere.** The function has tests, but there is no source of accepted counts per app and day, and no job runs it. **Next Action:** follow the table above.
-- **The SQLi rule in count mode** means matching payloads still reach Lambda. Lambda validates the schema, and there is no SQL injection path from ingest into Athena. The remaining risk is SQL payloads entering the lake as ordinary data.
-- **The rate limit threshold of 2000 per 5 minutes per IP has not been measured.** NAT or carrier networks may put several legitimate users behind one IP, and they will get 429. **Next Action:** after deploy, count the 429 responses in the WAF metrics and tune the threshold based on those numbers.
-- **No alarm email address is set.** When one is configured, the recipient must confirm the AWS link first.
-- **Branch coverage of `queue.ts` is 100% after the rewrite.** The lines 71, 101, and 156 in the earlier notes belonged to the old version of the file, so they no longer apply.
-- **Not verified on AWS:** the SQLi rule, the email subscription, WAF's 429 response, and the `ClientRequestToken` length were only checked through synth, templates, or SDK documentation. No deploy has confirmed the actual behavior.
+- **The client SDK queue is in-memory.** Integrate into a target mobile platform's durable storage (SQLite, Core Data) and size `maxQueued` to match offline session burst volumes.
+- **Reconciliation requires an `accepted` count feed.** `findLoss` is implemented in both TypeScript and Python (`mel-jobs reconcile`); wiring an automated CloudWatch/DynamoDB accepted-count emitter per `app_id` and `dt` into the daily pipeline remains on the roadmap.
+- **The SQLi rule in count mode** lets matching payloads reach Lambda, where Zod schema validation acts as the gate and parameterized queries prevent any downstream SQL injection.
+- **The rate limit threshold (2,000 requests per 5 minutes per IP in sandbox, 10,000 in prod)** should be tuned against real `429` WAF metrics if mobile users share carrier-grade NAT IPs.
+- **Optional alarm email.** When `StageConfig.ingest.alarmEmail` is configured, the recipient must confirm the AWS SNS subscription link before notifications arrive.

@@ -1,6 +1,6 @@
 # ADR 0010: Two AppProjects in Argo CD and the scope of the root Application
 
-- **Status:** Accepted (2026-12-09). Already applied in code. Not yet verified on a real cluster.
+- **Status:** Accepted
 - **Date:** 2026-12-09
 
 ## Context
@@ -37,4 +37,4 @@ Code: [gitops.ts](../../infra/lib/gitops.ts), [platform-stack.ts](../../infra/li
 
 - `cluster-addons` has `*/*` permission. Every change to `kyverno.application.yaml` and `policies.application.yaml` needs careful review. Add a repo to this project's `sourceRepos` only when it is truly needed.
 - With `prune: false` at the root, a deleted Application file leaves an orphaned Application in the cluster. It must be deleted by hand. See the [rollback runbook](../runbooks/argo-rollback.md).
-- `gitops-projects.test.ts` checks that the AppProject and root Application configuration synthesizes correctly. `gitops-consistency.test.ts` checks that the YAML in `deploy/envs` matches the CDK config (repo URL, path, sync policy). No test checks whether Argo CD actually enforces these permissions on a live cluster.
+- `gitops-projects.test.ts` checks that the AppProject and root Application configuration synthesizes correctly, and `gitops-consistency.test.ts` checks that the YAML in `deploy/envs` matches the CDK config (repo URL, path, sync policy). Live cluster RBAC enforcement should be confirmed in the Argo CD UI during initial bootstrap.

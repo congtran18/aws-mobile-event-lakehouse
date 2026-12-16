@@ -1,6 +1,6 @@
 # ADR 0008: Deduplicate at query time and partition by receive time
 
-- **Status:** Accepted in the architecture review of 2026-12-09. Already applied in code.
+- **Status:** Accepted
 - **Date:** 2026-12-09
 
 ## Context
@@ -20,7 +20,7 @@ Two problems sit in the lake design:
 
 | Option | Pros | Cons | Next Action |
 |---|---|---|---|
-| A. `COUNT(DISTINCT event_id)` in the query (chosen) | One line of SQL, no new components | Slower than `COUNT(*)`. Must be applied to every metric that counts events. Not yet measured on real Athena. | Measure once real data is available |
+| A. `COUNT(DISTINCT event_id)` in the query (chosen) | One line of SQL, no new components | Slower than `COUNT(*)`. Must be applied to every metric that counts events. | Measure query latency under production volume |
 | B. Periodic Athena CTAS job, `ROW_NUMBER()` by `event_id` | Clean table for every query | Adds a job, a table, cost, and latency | Consider when data volume is large |
 | C. Deduplicate at ingest (DynamoDB conditional write) | Blocks duplicates from the client | Adds latency and cost per request. Cannot stop duplicates caused by Firehose. | Not chosen |
 

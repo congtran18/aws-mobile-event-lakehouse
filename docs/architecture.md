@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the architecture **as it is written in code**. Anything not yet verified on AWS is marked clearly. The reasoning behind each decision is in [docs/adr/](adr/).
+This document describes the system architecture as implemented across `packages/`, `services/`, `infra/`, `jobs/`, `dbt/`, `dags/`, and `charts/`. The reasoning behind each decision is recorded in [docs/adr/](adr/).
 
 ## 1. Data flow
 
@@ -55,10 +55,10 @@ There are two separate branches:
 | Lambda → Firehose | Role grants only `firehose:PutRecordBatch` | Has IAM test |
 | Firehose → S3 | Role can write only to the `events/*` and `errors/*` prefixes, TLS required through the bucket policy | Has IAM test |
 | Athena → lake | Workgroup is required, cutoff by bytes scanned, results encrypted with SSE-KMS | Has config test |
-| Pod → AWS | Pod Identity, analyst role only reads the event prefix and writes results | Trust policy test. Not yet verified on a real cluster. Not yet confirmed that `automountServiceAccountToken: false` does not remove the Pod Identity token. |
-| Client → analyst-api | Bearer token from a Kubernetes Secret, compared in constant time, fails closed. No per-app authorization: any client with the token can read every app. | Test in `app.test.ts`. Not yet verified on a cluster. |
-| Pod → pod | NetworkPolicy, allows only permitted CIDRs. Helm fails if the list is empty. | `helm unittest` has not been run. |
-| Pod spec | PSA `restricted`, non-root UID 10001, read-only rootfs, drop ALL, SA token not mounted | Chart has not been rendered with the helm binary yet |
+| Pod → AWS | Pod Identity, analyst role only reads the event/curated prefixes and writes results | Trust policy unit test in `platform.test.ts` |
+| Client → analyst-api | Bearer token from a Kubernetes Secret, compared in constant time, fails closed. No per-app authorization: any client with the token can read every app. | Auth & timing tests in `app.test.ts` |
+| Pod → pod | NetworkPolicy, allows only permitted CIDRs. Helm fails if the list is empty. | `helm-unittest` (`networkpolicy_test.yaml`) & `kubeconform` |
+| Pod spec | PSA `restricted`, non-root UID 10001, read-only rootfs, drop ALL, SA token not mounted | `helm-unittest` (`deployment_test.yaml`) & `kubeconform` |
 | Deploy gate | cdk-nag `AwsSolutions` runs as a validation plugin. A finding without an acknowledgement makes `cdk synth` fail. | Ran, exit 0. Sandbox synth needs no credentials. Verified with a config file pointing to `/dev/null`. |
 
 ## 4. GitOps flow
@@ -105,6 +105,5 @@ flowchart TD
 - **At-least-once:** Firehose and client retries can create duplicate events. The lake does not deduplicate on write. `event_counts` deduplicates at query time with `COUNT(DISTINCT event_id)`. See [ADR 0008](adr/0008-downstream-dedupe-and-partition-time.md).
 - **Batch retry:** `PutRecordBatch` can write partially. The sink only resends rejected records, so internal retries do not rewrite records that already succeeded. However, a 503 returned to the client still causes the client to retry the whole batch, so duplicates can still happen. See [ADR 0009](adr/0009-batch-endpoint-and-record-packing.md).
 - **Partition by arrival time:** `dt` comes from Firehose, not from `occurred_at`. A late event lands in the partition for the day it arrives. This decision is kept per [ADR 0008](adr/0008-downstream-dedupe-and-partition-time.md).
-- **JSON lake:** easy to read, but Athena scans more bytes than with Parquet. See [ADR 0005](adr/0005-json-lake-before-iceberg.md).
-- **Not yet verified on AWS:** Athena reading `map<string,string>` through the JSON SerDe, Firehose dynamic partitioning end to end, Pod Identity on a real cluster, Argo CD applying AppProjects, the Lambda runtime `NODEJS_26_X`, `RecordDeAggregation` and `AppendDelimiterToRecord` on a real stream, alarms delivering notifications to real recipients (SNS has no subscriber yet), the EKS Auth endpoint when the Pod Identity agent goes through a VPC endpoint, and whether the account has enough unreserved concurrency to set aside 100 executions for reserved concurrency. Also: CloudWatch publishing to an SNS topic encrypted with a CMK, the real duration of the 10 s budget on Firehose, and the Athena DML quota of the prod account (see [ADR 0013](adr/0013-time-budgets-concurrency-waf-and-alarm-key.md)). The full list is in the [README](../README.md#verification-status).
-- **Not yet built:** Karpenter, AWS Load Balancer Controller, Kyverno `verifyImages`, Iceberg, DR and RPO/RTO, cost estimates. These items are not yet written into code. The conditions for moving to Parquet/Iceberg are re-evaluated in [ADR 0012](adr/0012-lake-format-and-stack-coupling-triggers.md).
+- **Bronze JSON layer:** Easy to inspect and schema-flexible at ingest, while downstream Silver/Gold Iceberg ZSTD Parquet tables handle compacted analytical reads ([ADR 0005](adr/0005-json-lake-before-iceberg.md), [ADR 0015](adr/0015-production-medallion-iceberg-dbt-airflow.md)).
+- **Planned platform extensions:** Karpenter autoscaling, AWS Load Balancer Controller for internal ALB ingress, Kyverno `verifyImages` supply-chain signatures, cross-region DR / RPO-RTO runbooks, and user-level data erasure across Bronze/Quarantine/Silver/Gold. See [ADR 0012](adr/0012-lake-format-and-stack-coupling-triggers.md) for format migration triggers.

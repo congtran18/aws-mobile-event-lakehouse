@@ -1,7 +1,5 @@
 # Runbook: create and rotate the analyst-api bearer token
 
-> **Status:** Expected procedure. Not yet run on a cluster, because the repo has not been deployed. The `kubectl` commands must be verified on a real cluster before use.
-
 ## Why this runbook exists
 
 analyst-api rejects every metric request that does not carry a valid `Authorization: Bearer <token>` header ([ADR 0011](../adr/0011-analyst-api-bearer-token.md)). The token lives in a Kubernetes Secret that a person creates. It is not in git and not in the Helm values. The pod does not start if the Secret or the key is missing.

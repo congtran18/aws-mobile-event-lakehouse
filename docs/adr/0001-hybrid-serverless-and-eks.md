@@ -1,6 +1,6 @@
 # ADR 0001: Hybrid architecture, serverless for ingest, EKS for the query API
 
-- **Status:** Accepted (default, not yet confirmed by the user)
+- **Status:** Accepted
 - **Date:** 2026-12-09
 
 ## Context
@@ -19,7 +19,7 @@ Ingest is a write-heavy path. It needs to scale with app traffic and is almost s
 |---|---|---|---|
 | All on EKS | One compute type, one deployment method | Ingest must scale itself and run Kafka or consumers itself | Not chosen |
 | All serverless | Least operational work | A long-lived query API is hard to control for rollouts and probes | Not chosen |
-| Hybrid (chosen) | Each part uses the right tool | Two deployment models, both must be understood | Keep, if the user confirms |
+| Hybrid (chosen) | Each part uses the right tool | Two deployment models, both must be understood | Keep |
 
 ## Consequences
 

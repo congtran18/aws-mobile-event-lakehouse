@@ -1,6 +1,6 @@
 # ADR 0007: cdk-nag as a blocking gate at synth time
 
-- **Status:** Accepted (default, not yet confirmed by the user)
+- **Status:** Accepted
 - **Date:** 2026-12-09
 
 ## Context

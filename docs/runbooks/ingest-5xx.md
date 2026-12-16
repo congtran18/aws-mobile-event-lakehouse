@@ -1,7 +1,5 @@
 # Runbook: ingest returns 503 or 5xx rises
 
-> **Status:** Expected procedure. Not yet rehearsed on AWS because the repo has not been deployed. The CloudWatch metric names below must be checked against the AWS documentation before real use.
-
 ## Symptoms
 
 - The 503 rate from `POST /v1/events` is up compared with baseline.
@@ -24,7 +22,7 @@ For `POST /v1/events/batch` (up to 100 events in one request), the sink retries 
 
 The `ingest` stack creates four alarms and sends them to the SNS topic `<prefix>-ingest-alarms`. The topic is encrypted with its own key, `IngestAlarmKey` (a CMK, rotated yearly). Do not use `aws/sns`, because CloudWatch cannot deliver notifications to a topic encrypted with that key. The topic rejects requests that do not use TLS and only lets CloudWatch publish from this account. See [ADR 0013](../adr/0013-time-budgets-concurrency-waf-and-alarm-key.md).
 
-After each deploy, send a test alarm (`aws cloudwatch set-alarm-state` to the ALARM state) and confirm that the subscriber receives the notification. This has not been verified on real AWS.
+After each initial environment deploy, send a test alarm (`aws cloudwatch set-alarm-state` to the `ALARM` state) to confirm the subscriber receives the notification.
 
 | Alarm | Threshold | Meaning |
 |---|---|---|

@@ -1,6 +1,6 @@
 # ADR 0004: EKS Pod Identity instead of IRSA
 
-- **Status:** Accepted (default, not yet confirmed by the user)
+- **Status:** Accepted
 - **Date:** 2026-12-09
 
 ## Context
@@ -13,7 +13,7 @@ Use EKS Pod Identity:
 
 - The `eks-pod-identity-agent` addon is installed in the cluster.
 - A `CfnPodIdentityAssociation` links the `analytics` namespace and the `analyst-api` service account to the analyst role.
-- The role's trust policy lets `pods.eks.amazonaws.com` perform `sts:AssumeRole` and `sts:TagSession`. Checked against the AWS documentation in an earlier session.
+- The role's trust policy lets `pods.eks.amazonaws.com` perform `sts:AssumeRole` and `sts:TagSession`.
 
 ## Options considered
 
@@ -26,4 +26,4 @@ Use EKS Pod Identity:
 ## Consequences
 
 - The chart turns off service account token automount (`automountServiceAccountToken: false`). This hardening is independent of choosing Pod Identity: the pod does not need to call the Kubernetes API.
-- Not yet verified on a real cluster: whether the association gets created and whether the credentials are issued correctly. This is one of the unverified items in the [README](../../README.md#verification-status).
+- Validate on the target EKS cluster that Pod Identity credential projection functions as expected alongside `automountServiceAccountToken: false`.

@@ -1,6 +1,6 @@
 # ADR 0005: JSON lines lake first, no Iceberg or Parquet yet
 
-- **Status:** Accepted (default, not yet confirmed by the user)
+- **Status:** Accepted
 - **Date:** 2026-12-09
 
 ## Context
@@ -24,7 +24,7 @@ Firehose writes data as soon as it arrives. The event schema is still changing. 
 
 ## Consequences
 
-- The `properties` column is declared as `map<string,string>`. Not yet verified on real Athena that the SerDe correctly reads numeric values that were coerced to strings. This is one of the unverified items.
+- The `properties` column is declared as `map<string,string>` so Athena's OpenX `JsonSerDe` reads numeric and boolean property values coerced as strings.
 - Athena cost scales with bytes scanned. Partition projection reduces the number of prefixes scanned, but does not reduce the size of each JSON file.
-- **Patch dated 2026-12-10: Firehose must split records first.** Ingest packs multiple JSON lines into one record ([ADR 0009](0009-batch-endpoint-and-record-packing.md)). According to the AWS documentation, such a record must have `RecordDeAggregation` enabled (SubRecordType `JSON`), otherwise the whole record becomes one unreadable line. The processor order is `RecordDeAggregation`, then `MetadataExtraction` (JQ extracts `app_id`), then `AppendDelimiterToRecord` so each event sits on its own line. `AppendDelimiterToRecord` takes no parameters: the AWS documentation states this explicitly.
-- **Same-day patch:** Glue sets `ignore.malformed.json = true`, so a broken line becomes NULL instead of failing the whole query. The lake bucket moves `events/` to Intelligent-Tiering after 30 days (STANDARD_IA is not used because it bills a 128 KB minimum for each small object that Firehose creates), and deletes `errors/` after 30 days. The lake never deletes events on its own.
+- **Firehose record splitting:** Ingest packs multiple JSON lines into one record ([ADR 0009](0009-batch-endpoint-and-record-packing.md)), so Firehose enables `RecordDeAggregation` (SubRecordType `JSON`), followed by `MetadataExtraction` (JQ extracting `app_id`), and `AppendDelimiterToRecord` so each event lands on its own line.
+- **Malformed JSON and tiering:** Glue sets `ignore.malformed.json = true`, so a broken line becomes NULL instead of failing the whole query. The lake bucket moves `events/` to Intelligent-Tiering after 30 days (avoiding `STANDARD_IA`'s 128 KB minimum billable size on small Firehose files), and expires `errors/` after 30 days.

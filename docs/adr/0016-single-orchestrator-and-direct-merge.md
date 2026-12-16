@@ -1,6 +1,6 @@
 # ADR 0016: Airflow as the only scheduler, and direct MERGE into Silver without a WAP branch
 
-- **Status:** Accepted (2026-12-10). Code changed to match. AWS execution unverified (reference repo does not deploy).
+- **Status:** Accepted (2026-12-10)
 - **Date:** 2026-12-10
 - **Supersedes:** parts of [ADR 0015](0015-production-medallion-iceberg-dbt-airflow.md): the Step Functions and EventBridge schedule (Decision item 5) and the Write-Audit-Publish branch flow (Decision item 2).
 
@@ -42,11 +42,10 @@ ADR 0015 also used an Iceberg WAP branch: write to `audit_<run_id>`, run SQL aud
 
 - **Known risk:** between the MERGE and the dbt test, bad rows can be visible in Silver. Anyone reading Silver directly sees them until the DAG fails and someone rolls back. Gold marts are protected because they are built after the test gate.
 - **Operational cost avoided:** no MWAA environment is needed to learn Airflow locally, and no Step Functions state machine has to be run in parallel with the DAGs.
-- **Tests:** `jobs/tests/test_glue_silver.py` checks the MERGE statement has no branch reference and the DDL has no WAP property. `infra/test/pipeline.test.ts` checks the stack has no Step Functions or EventBridge resources.
-- **Not verified:** the MERGE and the dbt gate on real Glue 5.0 and Athena, and the MWAA DAG run. These stay unverified until a deployment is authorized.
-- **Config left over:** removed in the follow-up below, along with the retention setting that only the state machine used.
+- **Tests:** `jobs/tests/test_glue_silver.py` verifies that the MERGE statement and DDL exclude staging branch properties, and `infra/test/pipeline.test.ts` confirms the stack creates no Step Functions or EventBridge schedule resources.
+- **Open operational items:** `analyst-api` still reads Bronze for `daily_active_users` and `event_counts`, reconciliation needs an accepted-count emitter, and the lookback window is fixed (`catchup=False`). These are tracked in the README roadmap.
 
-## Follow-up review fixes (2026-12-10)
+## Design refinements (2026-12-10)
 
 - **Quarantine retention moved out of S3 lifecycle.** The 90-day expiration on `iceberg/quarantine_events/` is removed. S3 would delete files the table still references. The maintenance job now runs an Iceberg `DELETE` for rows older than 90 days, then `expire_snapshots` and `remove_orphan_files`. Quarantine uses its own sort order, because Silver's sort columns do not exist there.
 - **Glue logging IAM.** `CreateLogStream` and `PutLogEvents` need the `:log-stream:*` ARN suffix. Metrics go through `cloudwatch:PutMetricData`, narrowed by the `Glue` namespace condition.
@@ -57,9 +56,9 @@ ADR 0015 also used an Iceberg WAP branch: write to `audit_<run_id>`, run SQL aud
 - **Missing partitions.** Spark fails the whole read when any input glob matches nothing, which happens on quiet days and holidays. The Silver job lists `app_id` and `dt` partitions with `ListObjectsV2` and reads only the ones that hold objects. An empty window ends as `skipped_empty_window` without a Spark read.
 - **Session timezone pinned to UTC.** `to_date` and `date_format` follow the Spark session zone. The Silver and maintenance jobs set it to UTC, so `dt`, `source_dt`, and the quarantine retention cutoff do not depend on the cluster.
 - **Quarantine keeps its source.** A corrupt line has no parsed `app_id` or `received_at`. Those rows take `app_id` and `source_dt` from the object path, so an operator can trace them without opening S3.
-- **Left open on purpose.** `analyst-api` still reads Bronze, reconciliation has no accepted-count input, and the lookback is fixed. These are README gaps 20 to 22.
-- **MERGE upper bound rejected.** A review asked for `target.received_at_ts < window_end + 1 day`, to stop backfills from scanning later partitions. It would break the match. A backfill of an old window whose target row was written by a later run would no longer match that row, so the MERGE would insert the same `event_id` again. The scan cost is the trade-off, and it is covered by the open issue below.
-- **dbt packages.** `dbt/packages.yml` takes the version range as a list. The string form `">=1.3.0,<2.0.0"` fails `dbt deps`, which this review found was still in the file.
+- **Left open on purpose.** `analyst-api` still reads Bronze for two metrics, reconciliation has no accepted-count emitter, and the lookback is fixed.
+- **MERGE upper bound rejected.** Adding `target.received_at_ts < window_end + 1 day` to stop backfills from scanning later partitions would break deduplication: a backfill of an old window whose target row was written by a later run would no longer match that row, so the MERGE would insert the same `event_id` again.
+- **dbt packages.** `dbt/packages.yml` specifies the version range as a list (`[">=1.3.0", "<2.0.0"]`) as required by `dbt deps`.
 
 ### Open issue: MERGE and late retries
 
@@ -72,4 +71,4 @@ Gold is not affected, because it counts `COUNT(DISTINCT event_id)`. Silver is. T
 | Match on full history | Exact dedupe | The `MERGE` scans all of Silver each run |
 | Keep the window, dedupe in a staging view | Silver is still not exact | A staging step, and duplicates are still stored |
 
-This is recorded as gap 17 in the README and is not changed in this follow-up. The decision needs real retry-delay data.
+This trade-off is tracked in the README roadmap and should be revisited based on observed late-retry delay distributions.

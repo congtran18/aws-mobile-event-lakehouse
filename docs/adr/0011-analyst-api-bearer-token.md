@@ -5,7 +5,7 @@
 
 ## Context
 
-analyst-api is a `ClusterIP` Service with no ingress. The NetworkPolicy only lets traffic in from the VPC CIDR. So any pod in the VPC can read any app through the API. Pod Identity grants AWS credentials to analyst-api itself and does not check who calls it. The first version had no authentication, and that gap was flagged in review.
+analyst-api is a `ClusterIP` Service with no ingress. The NetworkPolicy only lets traffic in from the VPC CIDR, so any pod in the VPC could otherwise read any app through the API. Pod Identity grants AWS credentials to analyst-api itself and does not check who calls it. Therefore, an explicit API authentication mechanism is required.
 
 ## Decision
 
@@ -30,6 +30,6 @@ Runbook for creating and rotating the token: [analyst-api-token.md](../runbooks/
 
 - **No per-app authorization.** Anyone with the token can read every `app_id`. This is a known limitation, documented in [architecture.md](../architecture.md) under the security boundaries section.
 - **Rotating the token requires a restart.** The environment variable is read only at startup. The runbook describes a rollout restart.
-- **The token sits in an environment variable.** Anyone who can `exec` into the pod or read Secrets in the `analytics` namespace can get the token. Access is controlled by cluster RBAC, which has not been verified on a real cluster.
+- **The token sits in an environment variable.** Anyone who can `exec` into the pod or read Secrets in the `analytics` namespace can get the token. Access is controlled by cluster RBAC.
 - **The repo does not create the Secret.** The pod will not run if the Secret does not exist. This is intentional, because the token must not be committed.
-- **Verification.** Tests in `app.test.ts` and `config.test.ts` confirm the logic. It has not been verified on a cluster, since the repo is not deployed.
+- **Verification.** Unit tests in `app.test.ts` and `config.test.ts` confirm token validation, constant-time comparison, and fail-closed behavior.

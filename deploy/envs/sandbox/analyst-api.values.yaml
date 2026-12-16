@@ -1,6 +1,6 @@
 # Values for the sandbox environment. The chart defaults live in charts/analyst-api/values.yaml.
 image:
-  # Replace ACCOUNT_ID with the shared-services ECR account. The tag is set by the promotion PR, never by hand.
+  # Replace ACCOUNT_ID with the target AWS ECR account ID. The tag is updated by promotion PRs.
   repository: ACCOUNT_ID.dkr.ecr.ap-southeast-1.amazonaws.com/mel/analyst-api
   tag: "0.1.0"
   pullPolicy: IfNotPresent

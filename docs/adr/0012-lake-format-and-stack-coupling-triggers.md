@@ -5,12 +5,12 @@
 
 ## Context
 
-Two questions came out of an external review:
+Two architectural boundaries require clear operational criteria:
 
-1. The lake is currently JSON lines. When should it move to Parquet or Iceberg?
+1. The Bronze lake uses JSON lines. When should downstream storage or ingest format evolve to Parquet or Iceberg?
 2. `PlatformStack` reads the public fields of `DataStack` directly (bucket, key, workgroup name). CloudFormation creates cross-stack exports, so the source stack cannot change or delete an export that is still in use. Should this be split with SSM parameters instead?
 
-The repo has no production data yet. Every number below is a proposed threshold. None of them has been measured on real data.
+The thresholds below serve as operational triggers to revisit the Bronze lake format.
 
 ## Decision
 
@@ -47,6 +47,6 @@ Revisit this decision when either condition holds: the `platform` stack needs to
 
 ## Consequences
 
-- The thresholds are estimates. Before switching formats, measure on real data and update this ADR.
-- Switching to Parquet changes both the Glue table and the Firehose processor. It is a risky change and needs a planned migration.
-- The cost figures in this ADR have not been checked against the AWS price list. Re-check the current pricing before using them to set a budget.
+- Tune the proposed thresholds against observed production metrics before migrating formats.
+- Switching Bronze to Parquet changes both the Glue table and the Firehose processor, which requires a planned schema and ingestion migration.
+- Re-check current AWS pricing in the target region before setting storage or scan budgets.

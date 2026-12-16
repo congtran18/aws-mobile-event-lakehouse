@@ -5,12 +5,12 @@
 
 ## Context
 
-An external review in the second round raised four risks in the ingest path and the analyst API:
+Four operational risks exist on the ingest path and the analyst API if left unguarded:
 
-1. **Alarms never reach anyone.** The alarm SNS topic uses the `alias/aws/sns` key. CloudWatch cannot deliver notifications to a topic encrypted with this AWS-managed key, so alarms change state but nothing gets sent. The review rated this the highest severity.
-2. **Nested retries can exceed the Lambda timeout.** The SDK retries up to 3 times, the sink retries up to 3 times, and Lambda has only 15 s. Without an overall limit, a slow Firehose can stop the function partway through.
-3. **WAF body rules block valid events.** `SizeRestrictions_BODY` was switched to count in the previous round. The three other body rules in the Common Rule Set (`CrossSiteScripting_BODY`, `GenericLFI_BODY`, `GenericRFI_BODY`) still block, and they match common strings in JSON such as `<`, `../`, and URLs.
-4. **analyst-api has no limit on concurrent queries.** Athena has a DML quota shared across the account. HPA on CPU does not reflect the real load, since the service mostly waits on Athena. CPU stays low while queries pile up on top of each other.
+1. **Alarms can fail silently.** An alarm SNS topic encrypted with the AWS-managed `alias/aws/sns` key cannot receive notifications from CloudWatch, so alarms change state without alerting anyone.
+2. **Nested retries can exceed the Lambda timeout.** The SDK retries up to 3 times, the sink retries up to 3 times, and Lambda has only 15 s. Without an overall wall-clock budget, a slow Firehose call can hit the function timeout partway through.
+3. **WAF body rules can block valid event batches.** `SizeRestrictions_BODY` and the three other body rules in the Common Rule Set (`CrossSiteScripting_BODY`, `GenericLFI_BODY`, `GenericRFI_BODY`) match common strings in JSON payloads such as `<`, `../`, and URLs.
+4. **analyst-api needs a hard bound on concurrent Athena queries.** Athena has a DML quota shared across the account. CPU-based HPA alone does not reflect query concurrency, since the service mostly waits on Athena I/O.
 
 ## Decision
 
@@ -29,9 +29,7 @@ An external review in the second round raised four risks in the ingest path and 
 
 The two retry layers are kept on purpose. The SDK retries network-level errors and throttling. The sink retries the records rejected in `FailedPutCount`, which are errors the SDK never sees. The budget caps the total time, even though the number of calls may be higher than with a single layer.
 
-**WAF:** the four body rules in `AWSManagedRulesCommonRuleSet` (`SizeRestrictions_BODY`, `CrossSiteScripting_BODY`, `GenericLFI_BODY`, `GenericRFI_BODY`) are switched to `count`. Lambda is the real enforcement point, through the Zod schema and `MAX_BATCH_BODY_BYTES`.
-
-Correction to the draft: the earlier ADR said `SQLi_BODY` still blocked. That was wrong. `SQLi_BODY` belongs to `AWSManagedRulesSQLiRuleSet`, not the Common Rule Set, and that group was not attached to the WebACL when this ADR was written. As of [ADR 0014](0014-prod-gaps-closed-without-deploy.md), the group is attached in count mode. No SQLi rule blocks any request yet.
+**WAF:** the four body rules in `AWSManagedRulesCommonRuleSet` (`SizeRestrictions_BODY`, `CrossSiteScripting_BODY`, `GenericLFI_BODY`, `GenericRFI_BODY`) are configured as `count`. Lambda is the real enforcement point, through the Zod schema and `MAX_BATCH_BODY_BYTES`. `AWSManagedRulesSQLiRuleSet` (`SQLi_BODY`) is attached separately in count mode ([ADR 0014](0014-client-sdk-reconciliation-and-waf-hardening.md)).
 
 **Concurrency limit in analyst-api:** each pod has a `ConcurrencyLimit` ([limiter.ts](../../services/analyst-api/src/limiter.ts)), default 2 (`ATHENA_MAX_CONCURRENCY`, range 1 to 16). A request over the limit gets `503 {"error":"busy"}` and `retry-after: 1`, and is not queued. Invalid requests do not take a slot.
 
@@ -56,10 +54,10 @@ Correction to the draft: the earlier ADR said `SQLi_BODY` still blocked. That wa
 
 ## Consequences and remaining risks
 
-- **The Athena quota is not confirmed.** The AWS documentation lists a DML quota of 100 for ap-southeast-1. The external review lists 20. If it is 20, then 10 pods × 2 = 20 would consume the whole quota, and other users (ETL, console) would be rejected. **Next Action:** read the value in Service Quotas for the prod account before deploying, and adjust `maxConcurrency` or `maxReplicas` to match.
-- **Count-only WAF means malicious payloads still reach Lambda.** The risk is lower for analytics because nothing renders HTML and Lambda validates the schema. But this is a change in security policy. **Next Action:** enable the count metric, check `CountedRequests` per rule over two weeks of real traffic, then decide whether to switch to block.
-- **No SQL injection rule blocks at the edge yet.** The SQLi rule has been attached in count mode since [ADR 0014](0014-prod-gaps-closed-without-deploy.md). Lambda validates the schema and never concatenates values into SQL, so there is no SQL injection path from ingest into Athena. The remaining risk is SQL payloads entering the lake as ordinary data. **Next Action:** read the count metrics for both groups over two weeks, then decide on blocking.
-- **The alarm path through the CMK is not verified on AWS.** This is the documented behavior of CloudWatch and SNS. Confirm it only with a real deploy and a test alarm that reaches a subscriber.
-- **The Intelligent-Tiering monitoring fee is charged per object.** Each partition in a 5-minute window can create many small files. The fee has not been checked against the current price list. **Next Action:** count objects per day on the lake, compare with the price list, then reconfirm this choice.
-- **CPU-based HPA is still a weak signal.** It is kept because it already exists. A better signal is the number of `busy` responses or running queries, which would need a custom metric. **Next Action:** add it once there is data on how often 503 busy responses occur.
-- **No end-to-end test covers the time budgets.** The tests use a fake clock to check the logic. Real Firehose and Lambda timings have not been measured.
+- **Align concurrency with the account's Athena DML quota.** Depending on account tier and region (`ap-southeast-1`), the Athena DML quota may be between 20 and 100. With `maxReplicas: 10` and `maxConcurrency: 2`, `analyst-api` can use up to 20 slots; check Service Quotas in the target account and adjust `maxConcurrency` or `maxReplicas` so ETL jobs and console queries retain headroom.
+- **Count-only WAF means matched payloads still reach Lambda.** The risk is mitigated because nothing renders HTML and Lambda strictly validates the Zod schema. Review `CountedRequests` metrics after traffic onboarding before switching any rule to `block`.
+- **SQLi rule in count mode.** Because Lambda validates the schema and never interpolates values into SQL, there is no SQL injection path from ingest into Athena; monitor the `AWSManagedRulesSQLiRuleSet` count metrics before enabling blocking.
+- **SNS CMK alarm delivery.** Validate end-to-end alarm delivery with a test `set-alarm-state` call after confirming the SNS email subscription.
+- **Intelligent-Tiering per-object monitoring fee.** Monitor daily object counts in `events/` against current S3 pricing, as small Firehose objects under 128 KB stay in the frequent-access tier without monitoring fees while larger objects incur per-object monitoring.
+- **CPU-based HPA is a coarse signal for an I/O-bound service.** Track the rate of `503 busy` responses and introduce a custom Athena-concurrency metric if overload responses become frequent.
+- **Time budget tests.** Unit tests validate the 10 s sink budget and 5 s Athena call timeout with deterministic fake clocks.

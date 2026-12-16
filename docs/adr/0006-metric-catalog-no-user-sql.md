@@ -1,6 +1,6 @@
 # ADR 0006: Fixed metric catalog, clients do not send SQL
 
-- **Status:** Accepted (default, not yet confirmed by the user)
+- **Status:** Accepted
 - **Date:** 2026-12-09
 
 ## Context

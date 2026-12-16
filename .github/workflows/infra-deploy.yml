@@ -1,6 +1,6 @@
 # Reference pipeline for deploying the CDK stacks. Manual trigger only.
 #
-# This repository does not deploy. Before this workflow can run:
+# Prerequisites before running this workflow:
 #   1. Create the GitHub environment named after the stage (sandbox, dev, prod).
 #   2. In that AWS account, create an IAM role that trusts only this repo and
 #      that environment. The trust policy must match the "sub" claim

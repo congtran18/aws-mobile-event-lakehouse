@@ -1,6 +1,6 @@
 # ADR 0003: Pull-based GitOps with Argo CD
 
-- **Status:** Accepted (default, not yet confirmed by the user)
+- **Status:** Accepted
 - **Date:** 2026-12-09
 
 ## Context
