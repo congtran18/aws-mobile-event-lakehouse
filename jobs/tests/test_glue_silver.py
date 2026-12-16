@@ -181,6 +181,8 @@ def test_silver_ddl_derives_every_contract_column_with_iceberg_v2_zstd() -> None
     assert "USING iceberg" in ddl
     assert "PARTITIONED BY (days(received_at_ts))" in ddl
     assert "'write.parquet.compression-codec' = 'zstd'" in ddl
+    assert "'commit.retry.num-retries' = '10'" in ddl
+    assert "'write.metadata.delete-after-commit.enabled' = 'true'" in ddl
     assert "wap" not in ddl.lower()
 
 

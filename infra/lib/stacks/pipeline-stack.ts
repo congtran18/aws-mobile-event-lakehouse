@@ -277,9 +277,12 @@ export class PipelineStack extends cdk.Stack {
   ): void {
     const commonArguments = {
       '--datalake-formats': 'iceberg',
+      '--enable-auto-scaling': 'true',
       '--enable-metrics': 'true',
       '--enable-continuous-cloudwatch-log': 'true',
+      '--enable-job-insights': 'true',
       '--enable-spark-ui': 'false',
+      '--job-bookmark-option': 'job-bookmark-disable',
       '--extra-py-files': assets.melJobsPackage.s3ObjectUrl,
       '--extra-files': assets.lakeSchemaJson.s3ObjectUrl,
       '--catalog': 'glue_catalog',

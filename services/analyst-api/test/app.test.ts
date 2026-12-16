@@ -64,6 +64,34 @@ describe('cohort_retention (Gold)', () => {
     expect(runner.run.mock.calls[0]?.[0].sql).toContain(`${DATABASE}.events`);
   });
 
+  it('routes curated_daily_active_users and curated_event_counts to the curated Gold marts', async () => {
+    const runner = fakeRunner([{ day: '2026-11-01', active_users: '42', total_events: '120' }]);
+    const { app } = setup(runner);
+
+    const dauRes = await app.inject({
+      method: 'GET',
+      url: '/v1/apps/bible_widget/metrics/curated_daily_active_users?from=2026-11-01&to=2026-11-30',
+      headers: AUTH,
+    });
+    expect(dauRes.statusCode).toBe(200);
+    expect(runner.run.mock.calls[0]?.[0].sql).toContain(
+      `${CURATED_DATABASE}.gold_daily_active_users`,
+    );
+    expect(dauRes.json().rows).toEqual([
+      { day: '2026-11-01', active_users: 42, total_events: 120 },
+    ]);
+
+    runner.run.mockResolvedValueOnce([{ event_name: 'app_open', event_count: '95' }]);
+    const countsRes = await app.inject({
+      method: 'GET',
+      url: '/v1/apps/bible_widget/metrics/curated_event_counts?from=2026-11-01&to=2026-11-30',
+      headers: AUTH,
+    });
+    expect(countsRes.statusCode).toBe(200);
+    expect(runner.run.mock.calls[1]?.[0].sql).toContain(`${CURATED_DATABASE}.gold_event_counts`);
+    expect(countsRes.json().rows).toEqual([{ event_name: 'app_open', event_count: 95 }]);
+  });
+
   it('returns counts as integers and leaves the retention rate to the client', async () => {
     const runner = fakeRunner([
       { cohort_day: '2026-11-01', day_number: '7', cohort_users: '120', retained_users: '18' },

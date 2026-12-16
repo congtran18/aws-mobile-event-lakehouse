@@ -15,6 +15,9 @@ describe('pipeline stack (sandbox)', () => {
       SecurityConfiguration: 'mel-sandbox-glue-security',
       DefaultArguments: Match.objectLike({
         '--datalake-formats': 'iceberg',
+        '--enable-auto-scaling': 'true',
+        '--enable-job-insights': 'true',
+        '--job-bookmark-option': 'job-bookmark-disable',
         '--database': 'mel_sandbox_curated',
         '--silver-table': 'silver_events',
         '--quarantine-table': 'quarantine_events',

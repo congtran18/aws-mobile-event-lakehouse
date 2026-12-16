@@ -208,7 +208,10 @@ def build_silver_table_ddl(
         "  'write.merge.mode' = 'merge-on-read',\n"
         "  'write.delete.mode' = 'merge-on-read',\n"
         "  'write.update.mode' = 'merge-on-read',\n"
-        "  'history.expire.max-snapshot-age-ms' = '604800000'\n"
+        "  'history.expire.max-snapshot-age-ms' = '604800000',\n"
+        "  'commit.retry.num-retries' = '10',\n"
+        "  'write.metadata.delete-after-commit.enabled' = 'true',\n"
+        "  'write.metadata.previous-versions-max' = '10'\n"
         ")"
     )
 
@@ -479,6 +482,8 @@ def glue_entrypoint(argv: list[str] | None = None) -> int:
             "org.apache.iceberg.aws.s3.S3FileIO",
         )
         .config("spark.sql.session.timeZone", "UTC")
+        .config("spark.sql.adaptive.enabled", "true")
+        .config("spark.sql.iceberg.handle-timestamp-without-timezone", "true")
         .config(f"spark.sql.catalog.{config.catalog}.warehouse", config.curated_s3_uri)
         .getOrCreate()
     )

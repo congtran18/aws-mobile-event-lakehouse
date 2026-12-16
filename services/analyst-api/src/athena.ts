@@ -248,5 +248,7 @@ export function createAthenaClient(): AthenaClient {
     // so this bounds the cost of retries as well as their latency.
     maxAttempts: 5,
     retryMode: 'adaptive',
+    // Bound socket/connect waits below the 5 s per-call AbortSignal budget.
+    requestHandler: { requestTimeout: 5_000, connectionTimeout: 1_000 },
   });
 }

@@ -1,20 +1,36 @@
 import { LAKE_COLUMNS, LAKE_PARTITION_KEYS } from '@mel/event-contract';
 import { describe, expect, it } from 'vitest';
-import { GOLD_RETENTION_COLUMNS, isMetricId, METRICS } from '../src/queries.js';
+import {
+  EVENTS_TABLE,
+  GOLD_DAU_COLUMNS,
+  GOLD_DAU_TABLE,
+  GOLD_EVENT_COUNTS_COLUMNS,
+  GOLD_EVENT_COUNTS_TABLE,
+  GOLD_RETENTION_COLUMNS,
+  isMetricId,
+  METRICS,
+  RETENTION_TABLE,
+} from '../src/queries.js';
 
 const lakeColumns = new Set<string>([
   ...LAKE_COLUMNS.map((column) => column.name),
   ...LAKE_PARTITION_KEYS,
 ]);
-const goldColumns = new Set<string>(GOLD_RETENTION_COLUMNS);
+const tableColumns: Record<string, ReadonlySet<string>> = {
+  [EVENTS_TABLE]: lakeColumns,
+  [GOLD_DAU_TABLE]: new Set<string>(GOLD_DAU_COLUMNS),
+  [GOLD_EVENT_COUNTS_TABLE]: new Set<string>(GOLD_EVENT_COUNTS_COLUMNS),
+  [RETENTION_TABLE]: new Set<string>(GOLD_RETENTION_COLUMNS),
+};
 
 describe('metric catalog', () => {
   for (const metric of Object.values(METRICS)) {
     describe(metric.id, () => {
       it('reads only columns that exist in the table it reads', () => {
-        const known = metric.source === 'curated' ? goldColumns : lakeColumns;
+        const known = tableColumns[metric.table];
+        expect(known, metric.table).toBeDefined();
         for (const column of metric.columns) {
-          expect(known.has(column), column).toBe(true);
+          expect(known?.has(column), column).toBe(true);
         }
       });
 
@@ -53,6 +69,8 @@ describe('isMetricId', () => {
   it('accepts catalog ids and rejects everything else', () => {
     expect(isMetricId('daily_active_users')).toBe(true);
     expect(isMetricId('event_counts')).toBe(true);
+    expect(isMetricId('curated_daily_active_users')).toBe(true);
+    expect(isMetricId('curated_event_counts')).toBe(true);
     expect(isMetricId('cohort_retention')).toBe(true);
     expect(isMetricId('constructor')).toBe(false);
     expect(isMetricId('__proto__')).toBe(false);

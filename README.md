@@ -170,7 +170,7 @@ Every pull request and push to `main` validates the codebase through [ci.yml](.g
 |---|---|---|
 | Lint & formatting | Biome across 92 TS/JS/JSON files; Ruff across `jobs/` & `dags/` | `pnpm lint`, `make jobs-check` (`ruff check`, `ruff format --check`, `py_compile`) |
 | Type checking | Strict TypeScript across all 5 workspaces | `pnpm typecheck` (`tsc --noEmit`) |
-| Unit & infra tests | 361 Vitest specs (event-contract 32, client-sdk 39, ingest 61, analyst-api 106, infra 123) + 39 Python pytest specs | `pnpm test`, `make jobs-check` |
+| Unit & infra tests | Vitest unit & CDK assertion suites across all 5 workspaces (`event-contract`, `client-sdk`, `ingest`, `analyst-api`, `infra`) + Python `pytest` suite | `pnpm test`, `make jobs-check` |
 | Coverage | Enforced Vitest thresholds (`event-contract`, `client-sdk`, `ingest`, `analyst-api`, `infra`) | `vitest run --coverage` |
 | Security & CDK synth | `cdk-nag` `AwsSolutions` validation across `sandbox`, `dev`, and `prod` | `make synth`, `infra/test/compliance.test.ts` |
 | Helm & Kubernetes | Chart lint, `helm-unittest` suites, per-stage template rendering, and `kubeconform` (`v1.34.12` strict schema validation) | `make helm-lint`, CI `chart` & `manifests` jobs |
@@ -192,12 +192,12 @@ Before deploying a stage (`sandbox`, `dev`, `prod`) into an AWS account:
 
 | Area | Current design | Future evolution / upgrade trigger | Reference |
 |---|---|---|---|
-| **Bronze vs Gold reads** | `cohort_retention` queries Gold (`gold_user_retention`); `daily_active_users` and `event_counts` query Bronze JSON for near-real-time freshness | Route DAU & event counts to Gold marts or expose separate live/curated endpoints | [queries.ts](services/analyst-api/src/queries.ts) |
+| **Bronze vs Gold reads** | `daily_active_users` and `event_counts` read Bronze JSON for near-real-time freshness, while `curated_daily_active_users`, `curated_event_counts`, and `cohort_retention` read Iceberg Gold marts (`gold_*`) | Deprecate Bronze metrics once sub-day Gold micro-batches are enabled | [queries.ts](services/analyst-api/src/queries.ts) |
 | **At-least-once & late retries** | Silver `MERGE INTO` bounds target matching to `[window_start, ...]` for partition pruning; retries arriving past `lookback_days` are deduplicated at Gold via `COUNT(DISTINCT event_id)` | Widen matching window or add a Silver deduplication view if late retries > 3 days become material | [glue_silver.py](jobs/src/mel_jobs/glue_silver.py), [ADR 0016](docs/adr/0016-single-orchestrator-and-direct-merge.md) |
 | **Reconciliation feed** | `findLoss` is implemented in TS and Python (`mel-jobs reconcile`) to detect shortfalls > 0.1% | Emit daily accepted counts per `(app_id, dt)` from ingest into S3/DynamoDB to automate pre-Silver checks | [reconcile.ts](packages/event-contract/src/reconcile.ts), [reconcile.py](jobs/src/mel_jobs/reconcile.py) |
 | **Durable SDK queue & auth** | Reference client SDK uses an in-memory bounded queue; `analyst-api` uses a shared Secret bearer token | Back mobile SDK queue with SQLite/CoreData; migrate to per-client OIDC/SigV4 when multiple teams onboard | [client-sdk](packages/client-sdk/src/queue.ts), [ADR 0011](docs/adr/0011-analyst-api-bearer-token.md) |
 | **User erasure (GDPR)** | Silver/Quarantine live in Iceberg, while Bronze retains raw append-only JSON | Build a coordinated erasure workflow across Bronze JSON, `quarantine_events`, `silver_events`, and Gold marts | [glue_silver.py](jobs/src/mel_jobs/glue_silver.py), [data-stack.ts](infra/lib/stacks/data-stack.ts) |
-| **Scaling & FinOps tuning** | CPU-based HPA on `analyst-api`, fixed Glue G.1X workers (`2` dev / `5` prod), WAF body & SQLi rules in count mode | Move HPA to a custom `503 busy` / Athena-concurrency metric, enable Glue auto-scaling, and promote WAF rules to block after traffic baselining | [ADR 0013](docs/adr/0013-time-budgets-concurrency-waf-and-alarm-key.md), [ADR 0014](docs/adr/0014-client-sdk-reconciliation-and-waf-hardening.md) |
+| **Scaling & FinOps tuning** | Glue 5.0 auto-scaling (`--enable-auto-scaling`) capped at `glueWorkerCount`, CPU-based HPA on `analyst-api`, WAF body & SQLi rules in count mode | Move HPA to a custom `503 busy` / Athena-concurrency metric and promote WAF rules to block after traffic baselining | [pipeline-stack.ts](infra/lib/stacks/pipeline-stack.ts), [ADR 0013](docs/adr/0013-time-budgets-concurrency-waf-and-alarm-key.md) |
 | **EKS platform extensions** | Managed system nodegroup, `ClusterIP` service, Kyverno policies in `Audit` mode | Add Karpenter, AWS Load Balancer Controller for internal ALB ingress, Kyverno `verifyImages`, and Trivy image scanning pinned by SHA | [architecture.md](docs/architecture.md#6-trade-offs-and-limitations) |
 
 ## Default architecture choices

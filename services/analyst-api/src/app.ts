@@ -174,6 +174,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     logger: deps.logger ?? false,
     // Requests here are small query strings. A tight body limit blocks abuse early.
     bodyLimit: 1024,
+    // Exceeds AWS ALB / NAT 60 s idle timeout to avoid keep-alive race 502s.
+    keepAliveTimeout: 65_000,
+    connectionTimeout: 10_000,
   });
 
   const expectedDigest = createHash('sha256').update(deps.apiToken).digest();
