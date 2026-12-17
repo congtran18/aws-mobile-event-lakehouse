@@ -9,7 +9,13 @@ from pathlib import Path
 import pytest
 
 from mel_jobs.cli import main
-from mel_jobs.reconcile import LossFinding, ReconcileCount, find_loss
+from mel_jobs.reconcile import (
+    LossFinding,
+    ReconcileCount,
+    aggregate_ingest_log_counts,
+    build_accepted_logs_insights_query,
+    find_loss,
+)
 
 EVENT_ID_A = "11111111-1111-4111-8111-111111111111"
 
@@ -90,3 +96,33 @@ def test_cli_counts_export_and_reconcile(
     assert "lost=10" in capsys.readouterr().err
 
     assert main(["counts", str(tmp_path / "missing.jsonl")]) == 1
+
+
+def test_aggregate_ingest_log_counts_reads_single_and_batch_logs() -> None:
+    query = build_accepted_logs_insights_query()
+    assert "event_accepted" in query
+    assert "batch_accepted" in query
+
+    logs = [
+        json.dumps(
+            {
+                "level": "info",
+                "message": "event_accepted",
+                "dt": "2026-12-10",
+                "app_id": "ios_shop",
+            }
+        ),
+        json.dumps(
+            {
+                "level": "info",
+                "message": "batch_accepted",
+                "dt": "2026-12-10",
+                "app_counts": {"ios_shop": 3, "android_shop": 2},
+            }
+        ),
+        json.dumps({"level": "error", "message": "sink_write_failed"}),
+    ]
+    assert aggregate_ingest_log_counts(logs) == [
+        ReconcileCount(app_id="android_shop", dt="2026-12-10", count=2),
+        ReconcileCount(app_id="ios_shop", dt="2026-12-10", count=4),
+    ]

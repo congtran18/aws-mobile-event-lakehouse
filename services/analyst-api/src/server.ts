@@ -28,7 +28,12 @@ const app = buildApp({
   ...(config.ANALYST_API_PREVIOUS_TOKEN !== undefined
     ? { previousApiToken: config.ANALYST_API_PREVIOUS_TOKEN }
     : {}),
+  ...(config.ANALYST_API_APP_TOKENS !== undefined
+    ? { appTokens: config.ANALYST_API_APP_TOKENS }
+    : {}),
   maxConcurrent: config.ATHENA_MAX_CONCURRENCY,
+  curatedCacheTtlMs: config.CACHE_CURATED_TTL_MS,
+  lakeCacheTtlMs: config.CACHE_LAKE_TTL_MS,
   logger: true,
 });
 

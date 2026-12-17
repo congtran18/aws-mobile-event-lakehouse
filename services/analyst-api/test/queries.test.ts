@@ -6,7 +6,11 @@ import {
   GOLD_DAU_TABLE,
   GOLD_EVENT_COUNTS_COLUMNS,
   GOLD_EVENT_COUNTS_TABLE,
+  GOLD_MONETIZATION_COLUMNS,
+  GOLD_MONETIZATION_TABLE,
   GOLD_RETENTION_COLUMNS,
+  GOLD_VERSION_HEALTH_COLUMNS,
+  GOLD_VERSION_HEALTH_TABLE,
   isMetricId,
   METRICS,
   RETENTION_TABLE,
@@ -20,6 +24,8 @@ const tableColumns: Record<string, ReadonlySet<string>> = {
   [EVENTS_TABLE]: lakeColumns,
   [GOLD_DAU_TABLE]: new Set<string>(GOLD_DAU_COLUMNS),
   [GOLD_EVENT_COUNTS_TABLE]: new Set<string>(GOLD_EVENT_COUNTS_COLUMNS),
+  [GOLD_MONETIZATION_TABLE]: new Set<string>(GOLD_MONETIZATION_COLUMNS),
+  [GOLD_VERSION_HEALTH_TABLE]: new Set<string>(GOLD_VERSION_HEALTH_COLUMNS),
   [RETENTION_TABLE]: new Set<string>(GOLD_RETENTION_COLUMNS),
 };
 
@@ -71,6 +77,8 @@ describe('isMetricId', () => {
     expect(isMetricId('event_counts')).toBe(true);
     expect(isMetricId('curated_daily_active_users')).toBe(true);
     expect(isMetricId('curated_event_counts')).toBe(true);
+    expect(isMetricId('curated_monetization')).toBe(true);
+    expect(isMetricId('curated_version_health')).toBe(true);
     expect(isMetricId('cohort_retention')).toBe(true);
     expect(isMetricId('constructor')).toBe(false);
     expect(isMetricId('__proto__')).toBe(false);

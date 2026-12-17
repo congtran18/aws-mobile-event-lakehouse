@@ -14,6 +14,8 @@ import type { LakeColumnName } from '@mel/event-contract';
 export const EVENTS_TABLE = 'events';
 export const GOLD_DAU_TABLE = 'gold_daily_active_users';
 export const GOLD_EVENT_COUNTS_TABLE = 'gold_event_counts';
+export const GOLD_MONETIZATION_TABLE = 'gold_daily_monetization';
+export const GOLD_VERSION_HEALTH_TABLE = 'gold_version_health';
 export const RETENTION_TABLE = 'gold_user_retention';
 
 /** Columns of gold_daily_active_users (dbt/models/marts/gold_daily_active_users.sql). */
@@ -21,6 +23,31 @@ export const GOLD_DAU_COLUMNS = ['app_id', 'day', 'active_users', 'total_events'
 
 /** Columns of gold_event_counts (dbt/models/marts/gold_event_counts.sql). */
 export const GOLD_EVENT_COUNTS_COLUMNS = ['app_id', 'day', 'event_name', 'event_count'] as const;
+
+/** Columns of gold_daily_monetization (dbt/models/marts/gold_daily_monetization.sql). */
+export const GOLD_MONETIZATION_COLUMNS = [
+  'app_id',
+  'day',
+  'ad_impressions',
+  'ad_clicks',
+  'ad_revenue_usd',
+  'iap_transactions',
+  'iap_revenue_usd',
+  'paying_users',
+  'total_revenue_usd',
+] as const;
+
+/** Columns of gold_version_health (dbt/models/marts/gold_version_health.sql). */
+export const GOLD_VERSION_HEALTH_COLUMNS = [
+  'app_id',
+  'day',
+  'platform',
+  'app_version',
+  'active_users',
+  'sessions',
+  'total_events',
+  'error_events',
+] as const;
 
 /** Columns of gold_user_retention (dbt/models/marts/gold_user_retention.sql) that a metric may read. */
 export const GOLD_RETENTION_COLUMNS = [
@@ -38,6 +65,8 @@ export type QueryColumn =
   | 'dt'
   | (typeof GOLD_DAU_COLUMNS)[number]
   | (typeof GOLD_EVENT_COUNTS_COLUMNS)[number]
+  | (typeof GOLD_MONETIZATION_COLUMNS)[number]
+  | (typeof GOLD_VERSION_HEALTH_COLUMNS)[number]
   | (typeof GOLD_RETENTION_COLUMNS)[number];
 
 export interface MetricDefinition {
@@ -54,8 +83,10 @@ export interface MetricDefinition {
   readonly maxRows: number;
   /** Columns the SQL reads. Tests check each one against the table it reads. */
   readonly columns: readonly QueryColumn[];
-  /** Result columns that hold counts. Athena returns text, so the response converts these to numbers. */
+  /** Result columns that hold integer counts. Athena returns text, so the response converts these to ints. */
   readonly numeric: readonly string[];
+  /** Result columns that hold floating-point amounts (such as USD revenue). */
+  readonly decimals?: readonly string[];
   /**
    * Returns the SQL text. Placeholders are `?`, bound in order: app_id, from, to.
    * Every bound value is sent as a quoted string literal (toAthenaParameter), so each `?` must
@@ -69,6 +100,7 @@ const limitFor = (maxRows: number) => `LIMIT ${maxRows + 1}`;
 
 const DAILY_ACTIVE_USERS_MAX_ROWS = 366;
 const EVENT_COUNTS_MAX_ROWS = 100;
+const VERSION_HEALTH_MAX_ROWS = 500;
 /** One row per cohort day and per day_number (0, 1, 7, 14, 30) across a 366-day window. */
 const COHORT_RETENTION_MAX_ROWS = 366 * 5;
 
@@ -139,6 +171,59 @@ export const METRICS = {
       GROUP BY event_name
       ORDER BY event_count DESC
       ${limitFor(EVENT_COUNTS_MAX_ROWS)}`,
+  },
+  curated_monetization: {
+    id: 'curated_monetization',
+    description:
+      'Daily Ad and IAP monetization metrics (impressions, clicks, transactions, paying users, USD revenue) from gold_daily_monetization.',
+    source: 'curated',
+    table: GOLD_MONETIZATION_TABLE,
+    maxRows: DAILY_ACTIVE_USERS_MAX_ROWS,
+    columns: [
+      'app_id',
+      'day',
+      'ad_impressions',
+      'ad_clicks',
+      'ad_revenue_usd',
+      'iap_transactions',
+      'iap_revenue_usd',
+      'paying_users',
+      'total_revenue_usd',
+    ],
+    numeric: ['ad_impressions', 'ad_clicks', 'iap_transactions', 'paying_users'],
+    decimals: ['ad_revenue_usd', 'iap_revenue_usd', 'total_revenue_usd'],
+    sql: (database) => `
+      SELECT day, ad_impressions, ad_clicks, ad_revenue_usd,
+             iap_transactions, iap_revenue_usd, paying_users, total_revenue_usd
+      FROM ${database}.${GOLD_MONETIZATION_TABLE}
+      WHERE app_id = ? AND day BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)
+      ORDER BY day
+      ${limitFor(DAILY_ACTIVE_USERS_MAX_ROWS)}`,
+  },
+  curated_version_health: {
+    id: 'curated_version_health',
+    description:
+      'Daily release health (active users, sessions, total events, error events) per platform and app_version from gold_version_health.',
+    source: 'curated',
+    table: GOLD_VERSION_HEALTH_TABLE,
+    maxRows: VERSION_HEALTH_MAX_ROWS,
+    columns: [
+      'app_id',
+      'day',
+      'platform',
+      'app_version',
+      'active_users',
+      'sessions',
+      'total_events',
+      'error_events',
+    ],
+    numeric: ['active_users', 'sessions', 'total_events', 'error_events'],
+    sql: (database) => `
+      SELECT day, platform, app_version, active_users, sessions, total_events, error_events
+      FROM ${database}.${GOLD_VERSION_HEALTH_TABLE}
+      WHERE app_id = ? AND day BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)
+      ORDER BY day DESC, active_users DESC
+      ${limitFor(VERSION_HEALTH_MAX_ROWS)}`,
   },
   cohort_retention: {
     id: 'cohort_retention',

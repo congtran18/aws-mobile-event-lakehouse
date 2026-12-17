@@ -58,12 +58,19 @@ def _seed_silver(con: duckdb.DuckDBPyConnection) -> None:
             ('e1', 'ios_shop', 'app_open', 'u1', 's1', 'ios', '1.0.0', MAP([], []),
              TIMESTAMPTZ '2026-12-01 10:00:00+00',
              TIMESTAMPTZ '2026-12-01 10:00:01+00', DATE '2026-12-01', '1.0.0', 'r1'),
-            ('e2', 'ios_shop', 'purchase', 'u1', 's1', 'ios', '1.0.0', MAP([], []),
+            ('e2', 'ios_shop', 'purchase', 'u1', 's1', 'ios', '1.0.0',
+             MAP(['revenue_usd'], ['9.99']),
              TIMESTAMPTZ '2026-12-01 10:05:00+00',
              TIMESTAMPTZ '2026-12-01 10:05:01+00', DATE '2026-12-01', '1.0.0', 'r1'),
-            ('e3', 'ios_shop', 'app_open', 'u2', 's2', 'ios', '1.0.0', MAP([], []),
+            ('e3', 'ios_shop', 'ad_impression', 'u2', 's2', 'ios', '1.0.0',
+             MAP(['revenue_usd'], ['0.25']),
              TIMESTAMPTZ '2026-12-01 12:00:00+00',
              TIMESTAMPTZ '2026-12-01 12:00:01+00', DATE '2026-12-01', '1.0.0', 'r1'),
+            -- Malformed/negative revenue_usd is safely clamped to 0.0.
+            ('e6', 'ios_shop', 'ad_impression', 'u2', 's2', 'ios', '1.0.0',
+             MAP(['revenue_usd'], ['-5.00']),
+             TIMESTAMPTZ '2026-12-01 12:01:00+00',
+             TIMESTAMPTZ '2026-12-01 12:01:01+00', DATE '2026-12-01', '1.0.0', 'r1'),
             -- Same event_id retried on day 2 should still count once in distinct metrics.
             ('e1', 'ios_shop', 'app_open', 'u1', 's1', 'ios', '1.0.0', MAP([], []),
              TIMESTAMPTZ '2026-12-01 10:00:00+00',
@@ -72,7 +79,7 @@ def _seed_silver(con: duckdb.DuckDBPyConnection) -> None:
             ('e4', 'ios_shop', 'app_open', 'u1', 's3', 'ios', '1.0.0', MAP([], []),
              TIMESTAMPTZ '2026-12-02 09:00:00+00',
              TIMESTAMPTZ '2026-12-02 09:00:01+00', DATE '2026-12-02', '1.0.0', 'r2'),
-            ('e5', 'ios_shop', 'app_open', 'u1', 's4', 'ios', '1.0.0', MAP([], []),
+            ('e5', 'ios_shop', 'app_error', 'u1', 's4', 'ios', '1.1.0', MAP([], []),
              TIMESTAMPTZ '2026-12-08 09:00:00+00',
              TIMESTAMPTZ '2026-12-08 09:00:01+00', DATE '2026-12-08', '1.0.0', 'r3');
         """
@@ -121,16 +128,54 @@ def test_dbt_staging_and_gold_marts_execute_cleanly_in_duckdb() -> None:
             "SELECT day, active_users, total_events FROM gold_daily_active_users ORDER BY day"
         ).fetchall()
         assert dau_rows == [
-            (date(2026, 12, 1), 2, 3),
+            (date(2026, 12, 1), 2, 4),
             (date(2026, 12, 2), 1, 1),
             (date(2026, 12, 8), 1, 1),
         ]
 
         event_rows = con.execute(
             "SELECT event_name, SUM(event_count) AS c "
-            "FROM gold_event_counts GROUP BY event_name ORDER BY c DESC"
+            "FROM gold_event_counts GROUP BY event_name ORDER BY c DESC, event_name ASC"
         ).fetchall()
-        assert event_rows == [("app_open", 4), ("purchase", 1)]
+        assert event_rows == [
+            ("ad_impression", 2),
+            ("app_open", 2),
+            ("app_error", 1),
+            ("purchase", 1),
+        ]
+
+        monetization_sql = _render_full_refresh(
+            DBT_ROOT / "models" / "marts" / "gold_daily_monetization.sql",
+            {"ref('stg_silver_events')": "stg_silver_events"},
+        )
+        con.execute(f"CREATE TABLE gold_daily_monetization AS {monetization_sql}")
+        mon_rows = con.execute(
+            "SELECT day, ad_impressions, ad_revenue_usd, iap_transactions, "
+            "iap_revenue_usd, paying_users, total_revenue_usd "
+            "FROM gold_daily_monetization WHERE day = DATE '2026-12-01'"
+        ).fetchall()
+        assert mon_rows == [(date(2026, 12, 1), 2, 0.25, 1, 9.99, 1, 10.24)]
+
+        version_sql = _render_full_refresh(
+            DBT_ROOT / "models" / "marts" / "gold_version_health.sql",
+            {"ref('stg_silver_events')": "stg_silver_events"},
+        )
+        con.execute(f"CREATE TABLE gold_version_health AS {version_sql}")
+        ver_rows = con.execute(
+            "SELECT day, app_version, active_users, sessions, total_events, error_events "
+            "FROM gold_version_health ORDER BY day"
+        ).fetchall()
+        assert ver_rows == [
+            (date(2026, 12, 1), "1.0.0", 2, 2, 4, 0),
+            (date(2026, 12, 2), "1.0.0", 1, 1, 1, 0),
+            (date(2026, 12, 8), "1.1.0", 1, 1, 1, 1),
+        ]
+
+        mon_invariant_sql = _render_full_refresh(
+            DBT_ROOT / "tests" / "assert_gold_monetization_non_negative.sql",
+            {"ref('gold_daily_monetization')": "gold_daily_monetization"},
+        )
+        assert con.execute(mon_invariant_sql).fetchall() == []
 
         retention_rows = con.execute(
             "SELECT cohort_day, day_number, cohort_users, retained_users, retention_rate "

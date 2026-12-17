@@ -38,11 +38,16 @@ export function fakeLogger() {
 /** An API Gateway REST (v1) event, the shape the Lambda really receives. */
 export function apiEvent(
   body: string | null,
-  options: { resource?: string; isBase64Encoded?: boolean } = {},
+  options: {
+    resource?: string;
+    isBase64Encoded?: boolean;
+    headers?: Record<string, string>;
+  } = {},
 ): APIGatewayProxyEvent {
   return {
     body,
     isBase64Encoded: options.isBase64Encoded ?? false,
+    headers: options.headers ?? {},
     resource: options.resource ?? '/v1/events',
     requestContext: { requestId: 'req-1' },
   } as unknown as APIGatewayProxyEvent;

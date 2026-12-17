@@ -6,6 +6,8 @@ detect silent event loss without crossing into Node.js.
 
 from __future__ import annotations
 
+import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 DEFAULT_MAX_LOSS_RATIO = 0.001
@@ -78,3 +80,41 @@ def find_loss(
             )
     findings.sort(key=lambda item: (item.app_id, item.dt))
     return findings
+
+
+def build_accepted_logs_insights_query() -> str:
+    """Return the CloudWatch Logs Insights query selecting accepted ingest log records."""
+    return (
+        "fields message, dt, app_id, app_counts\n"
+        "| filter message in ['event_accepted', 'batch_accepted']"
+    )
+
+
+def aggregate_ingest_log_counts(
+    log_lines: Iterable[str | dict[str, object]],
+) -> list[ReconcileCount]:
+    """Aggregate structured `event_accepted` and `batch_accepted` logs into ReconcileCount rows."""
+    totals: dict[tuple[str, str], int] = {}
+    for entry in log_lines:
+        record = json.loads(entry) if isinstance(entry, str) else entry
+        if not isinstance(record, dict):
+            continue
+        msg = record.get("message")
+        dt = record.get("dt")
+        if not isinstance(dt, str) or not dt:
+            continue
+        if msg == "event_accepted":
+            app_id = record.get("app_id")
+            if isinstance(app_id, str) and app_id:
+                totals[(app_id, dt)] = totals.get((app_id, dt), 0) + 1
+        elif msg == "batch_accepted":
+            app_counts = record.get("app_counts")
+            if isinstance(app_counts, dict):
+                for app_id, raw_count in app_counts.items():
+                    if isinstance(app_id, str) and isinstance(raw_count, int) and raw_count > 0:
+                        totals[(app_id, dt)] = totals.get((app_id, dt), 0) + raw_count
+
+    return [
+        ReconcileCount(app_id=app_id, dt=dt, count=count)
+        for (app_id, dt), count in sorted(totals.items())
+    ]

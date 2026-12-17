@@ -1,6 +1,6 @@
 import type { AppEvent } from '@mel/event-contract';
 import type { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
-import { BATCH_RESOURCE, json, readBody } from './http.js';
+import { BATCH_RESOURCE, isGzipRequest, json, readBody } from './http.js';
 import { packRecords, toLine } from './records.js';
 import { validateRequest, type Warning } from './request.js';
 import type { EventSink } from './sink.js';
@@ -43,7 +43,7 @@ export function createIngestHandler(deps: IngestDeps) {
     const isBatch = event.resource === BATCH_RESOURCE;
     const receivedAt = deps.now();
 
-    const validation = validateRequest(readBody(event), isBatch, receivedAt);
+    const validation = validateRequest(readBody(event), isBatch, receivedAt, isGzipRequest(event));
     if (!validation.ok) {
       if (validation.warning) logWarning(deps.logger, requestId, validation.warning);
       return validation.response;

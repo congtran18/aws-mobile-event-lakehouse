@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { QueryRunner, Row } from './athena.js';
+import { QueryCache } from './cache.js';
 import { QueryFailedError, QueryTimeoutError } from './errors.js';
 import { ConcurrencyLimit, DEFAULT_MAX_CONCURRENT } from './limiter.js';
 import { isMetricId, METRICS, type MetricDefinition } from './queries.js';
@@ -19,10 +20,18 @@ export interface AppDeps {
   apiToken: string;
   /** Optional previous token accepted alongside `apiToken` during zero-downtime rotation. */
   previousApiToken?: string;
+  /** Optional per-app tokens (`app_id -> token`) granting read access scoped to a single app. */
+  appTokens?: Readonly<Record<string, string>>;
   /** Turn on in production so Fastify emits structured request logs. */
   logger?: boolean;
   /** Athena queries this pod may run at once. Extra requests get 503 busy. */
   maxConcurrent?: number;
+  /** Cache TTL in ms for Gold curated metrics (0 disables). */
+  curatedCacheTtlMs?: number;
+  /** Cache TTL in ms for Bronze near-real-time metrics (0 disables). */
+  lakeCacheTtlMs?: number;
+  /** Clock override for deterministic cache tests. */
+  now?: () => number;
 }
 
 /** Liveness and readiness are called by the kubelet, which sends no credentials. */
@@ -135,29 +144,42 @@ export function toCount(value: string): number | null {
   return /^\d+$/.test(value) ? Number(value) : null;
 }
 
-/** Athena returns every cell as text. Counts are converted once here, so clients never parse strings. */
+/**
+ * Decimal amounts (such as USD revenue) accept finite numbers without turning empty cells
+ * into zero.
+ */
+export function toDecimal(value: string): number | null {
+  if (!/^-?\d+(\.\d+)?$/.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/** Athena returns every cell as text. Numeric and decimal cells are converted once here. */
 export function toTypedRow(
   row: Row,
   numeric: readonly string[],
+  decimals: readonly string[] = [],
 ): Record<string, string | number | null> {
   return Object.fromEntries(
-    Object.entries(row).map(([column, value]) => [
-      column,
-      numeric.includes(column) && value !== null ? toCount(value) : value,
-    ]),
+    Object.entries(row).map(([column, value]) => {
+      if (value === null) return [column, null];
+      if (numeric.includes(column)) return [column, toCount(value)];
+      if (decimals.includes(column)) return [column, toDecimal(value)];
+      return [column, value];
+    }),
   );
 }
 
 /** Response envelope. `truncated` is true when the catalog row cap cut the result. */
 export function toMetricResponse(request: MetricRequest, rows: Row[]) {
-  const { maxRows, numeric } = request.metric;
+  const { maxRows, numeric, decimals } = request.metric;
   return {
     metric: request.metric.id,
     app_id: request.appId,
     from: request.from,
     to: request.to,
     truncated: rows.length > maxRows,
-    rows: rows.slice(0, maxRows).map((row) => toTypedRow(row, numeric)),
+    rows: rows.slice(0, maxRows).map((row) => toTypedRow(row, numeric, decimals)),
   };
 }
 
@@ -165,22 +187,37 @@ function sha256(value: string): Buffer {
   return createHash('sha256').update(value).digest();
 }
 
+type AuthScope = { readonly kind: 'admin' } | { readonly kind: 'app'; readonly appId: string };
+
 /**
  * Compares SHA-256 digests, not the raw strings. Both digests are always 32 bytes, so
  * `timingSafeEqual` runs in the same time whatever the presented token's length.
- * Evaluates every active digest so dual-token rotation does not short-circuit timing.
+ * Evaluates every active digest so rotation and multi-tenant checks do not leak timing.
  */
-function bearerMatches(header: string | undefined, expectedDigests: readonly Buffer[]): boolean {
+function authenticateBearer(
+  header: string | undefined,
+  adminDigests: readonly Buffer[],
+  appDigests: readonly { readonly appId: string; readonly digest: Buffer }[],
+): AuthScope | undefined {
   const presented = BEARER.exec(header ?? '')?.[1];
-  if (presented === undefined) return false;
+  if (presented === undefined) return undefined;
   const presentedDigest = sha256(presented);
-  let matched = false;
-  for (const expected of expectedDigests) {
+  let scope: AuthScope | undefined;
+  for (const expected of adminDigests) {
     if (timingSafeEqual(presentedDigest, expected)) {
-      matched = true;
+      scope = { kind: 'admin' };
     }
   }
-  return matched;
+  for (const entry of appDigests) {
+    if (timingSafeEqual(presentedDigest, entry.digest) && scope === undefined) {
+      scope = { kind: 'app', appId: entry.appId };
+    }
+  }
+  return scope;
+}
+
+class BusyError extends Error {
+  override readonly name = 'BusyError';
 }
 
 export function buildApp(deps: AppDeps): FastifyInstance {
@@ -193,16 +230,29 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     connectionTimeout: 10_000,
   });
 
-  const expectedDigests = [sha256(deps.apiToken)];
+  const adminDigests = [sha256(deps.apiToken)];
   if (deps.previousApiToken !== undefined) {
-    expectedDigests.push(sha256(deps.previousApiToken));
+    adminDigests.push(sha256(deps.previousApiToken));
   }
+  const appDigests = Object.entries(deps.appTokens ?? {}).map(([appId, token]) => ({
+    appId,
+    digest: sha256(token),
+  }));
   const limiter = new ConcurrencyLimit(deps.maxConcurrent ?? DEFAULT_MAX_CONCURRENT);
-  // Fail closed: any route that is not a probe needs the token, including unknown paths.
+  const cache = new QueryCache(deps.now ? { now: deps.now } : {});
+  const curatedCacheTtlMs = deps.curatedCacheTtlMs ?? 0;
+  const lakeCacheTtlMs = deps.lakeCacheTtlMs ?? 0;
+
+  // Fail closed: any route that is not a probe needs a valid token, including unknown paths.
   app.addHook('onRequest', async (request, reply) => {
     if (PROBE_ROUTES.has(request.routeOptions.url ?? '')) return;
-    if (!bearerMatches(request.headers.authorization, expectedDigests)) {
+    const scope = authenticateBearer(request.headers.authorization, adminDigests, appDigests);
+    if (!scope) {
       return reply.code(401).header('www-authenticate', 'Bearer').send({ error: 'unauthorized' });
+    }
+    const routeParams = request.params as { appId?: string } | undefined;
+    if (scope.kind === 'app' && routeParams?.appId !== scope.appId) {
+      return reply.code(403).send({ error: 'forbidden' });
     }
   });
 
@@ -219,23 +269,37 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       return reply.code(parsed.status).send(parsed.body);
     }
 
-    // Only valid requests take a slot. Rejected input costs no Athena quota.
-    if (!limiter.tryAcquire()) {
-      return reply
-        .code(503)
-        .header('retry-after', BUSY_RETRY_AFTER_SECONDS)
-        .send({ error: 'busy' });
-    }
-
     const { metric, appId, from, to } = parsed.value;
     const database = metric.source === 'curated' ? deps.curatedDatabase : deps.database;
+    const ttlMs = metric.source === 'curated' ? curatedCacheTtlMs : lakeCacheTtlMs;
+    const cacheKey = QueryCache.keyFor(metric.id, appId, from, to);
+
     try {
-      const rows = await deps.runner.run({
-        sql: metric.sql(database),
-        params: [appId, from, to],
+      const resolved = await cache.resolve(cacheKey, ttlMs, async () => {
+        // Only cache-miss leaders acquire an Athena slot; hits and coalesced followers do not.
+        if (!limiter.tryAcquire()) {
+          throw new BusyError();
+        }
+        try {
+          return await deps.runner.run({
+            sql: metric.sql(database),
+            params: [appId, from, to],
+          });
+        } finally {
+          limiter.release();
+        }
       });
-      return reply.code(200).send(toMetricResponse(parsed.value, rows));
+      return reply
+        .code(200)
+        .header('x-cache', resolved.status)
+        .send(toMetricResponse(parsed.value, resolved.rows));
     } catch (error) {
+      if (error instanceof BusyError) {
+        return reply
+          .code(503)
+          .header('retry-after', BUSY_RETRY_AFTER_SECONDS)
+          .send({ error: 'busy' });
+      }
       const failure = queryErrorResponse(error);
       if (failure.unexpected) {
         request.log.error({ err: error, metric: metric.id }, 'unexpected metric failure');
@@ -244,8 +308,6 @@ export function buildApp(deps: AppDeps): FastifyInstance {
         request.log.warn({ metric: metric.id, reason: String(error) }, 'athena query failed');
       }
       return reply.code(failure.status).send(failure.body);
-    } finally {
-      limiter.release();
     }
   });
 

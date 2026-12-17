@@ -5,6 +5,7 @@ import {
   parseMetricRequest,
   queryErrorResponse,
   toCount,
+  toDecimal,
   toMetricResponse,
 } from '../src/app.js';
 import type { QueryRunner, Row } from '../src/athena.js';
@@ -90,6 +91,70 @@ describe('cohort_retention (Gold)', () => {
     expect(countsRes.statusCode).toBe(200);
     expect(runner.run.mock.calls[1]?.[0].sql).toContain(`${CURATED_DATABASE}.gold_event_counts`);
     expect(countsRes.json().rows).toEqual([{ event_name: 'app_open', event_count: 95 }]);
+  });
+
+  it('routes curated_monetization and curated_version_health with decimal revenue formatting', async () => {
+    const runner = fakeRunner([
+      {
+        day: '2026-11-01',
+        ad_impressions: '100',
+        ad_clicks: '5',
+        ad_revenue_usd: '12.5',
+        iap_transactions: '2',
+        iap_revenue_usd: '9.98',
+        paying_users: '2',
+        total_revenue_usd: '22.48',
+      },
+    ]);
+    const { app } = setup(runner);
+
+    const monRes = await app.inject({
+      method: 'GET',
+      url: '/v1/apps/bible_widget/metrics/curated_monetization?from=2026-11-01&to=2026-11-30',
+      headers: AUTH,
+    });
+    expect(monRes.statusCode).toBe(200);
+    expect(monRes.json().rows).toEqual([
+      {
+        day: '2026-11-01',
+        ad_impressions: 100,
+        ad_clicks: 5,
+        ad_revenue_usd: 12.5,
+        iap_transactions: 2,
+        iap_revenue_usd: 9.98,
+        paying_users: 2,
+        total_revenue_usd: 22.48,
+      },
+    ]);
+
+    runner.run.mockResolvedValueOnce([
+      {
+        day: '2026-11-01',
+        platform: 'ios',
+        app_version: '2.1.0',
+        active_users: '50',
+        sessions: '75',
+        total_events: '400',
+        error_events: '1',
+      },
+    ]);
+    const verRes = await app.inject({
+      method: 'GET',
+      url: '/v1/apps/bible_widget/metrics/curated_version_health?from=2026-11-01&to=2026-11-30',
+      headers: AUTH,
+    });
+    expect(verRes.statusCode).toBe(200);
+    expect(verRes.json().rows).toEqual([
+      {
+        day: '2026-11-01',
+        platform: 'ios',
+        app_version: '2.1.0',
+        active_users: 50,
+        sessions: 75,
+        total_events: 400,
+        error_events: 1,
+      },
+    ]);
   });
 
   it('returns counts as integers and leaves the retention rate to the client', async () => {
@@ -369,6 +434,69 @@ describe('authentication', () => {
     expect(badRes.statusCode).toBe(401);
   });
 
+  it('enforces per-app scoped tokens with 403 for other apps while admin token reads any app', async () => {
+    const appToken = 's'.repeat(40);
+    const runner = fakeRunner();
+    const app = buildApp({
+      runner,
+      database: DATABASE,
+      curatedDatabase: CURATED_DATABASE,
+      apiToken: TOKEN,
+      appTokens: { bible_widget: appToken },
+    });
+
+    const allowed = await app.inject({
+      method: 'GET',
+      url: ok,
+      headers: { authorization: `Bearer ${appToken}` },
+    });
+    expect(allowed.statusCode).toBe(200);
+
+    const forbidden = await app.inject({
+      method: 'GET',
+      url: '/v1/apps/other_app/metrics/daily_active_users?from=2026-11-01&to=2026-11-30',
+      headers: { authorization: `Bearer ${appToken}` },
+    });
+    expect(forbidden.statusCode).toBe(403);
+    expect(forbidden.json()).toEqual({ error: 'forbidden' });
+
+    const adminOther = await app.inject({
+      method: 'GET',
+      url: '/v1/apps/other_app/metrics/daily_active_users?from=2026-11-01&to=2026-11-30',
+      headers: AUTH,
+    });
+    expect(adminOther.statusCode).toBe(200);
+  });
+
+  it('serves cached responses without consuming Athena slots and sets x-cache headers', async () => {
+    const runner = fakeRunner();
+    let clock = 1_000;
+    const app = buildApp({
+      runner,
+      database: DATABASE,
+      curatedDatabase: CURATED_DATABASE,
+      apiToken: TOKEN,
+      curatedCacheTtlMs: 60_000,
+      now: () => clock,
+    });
+
+    const retention =
+      '/v1/apps/bible_widget/metrics/cohort_retention?from=2026-11-01&to=2026-11-30';
+    const first = await app.inject({ method: 'GET', url: retention, headers: AUTH });
+    expect(first.statusCode).toBe(200);
+    expect(first.headers['x-cache']).toBe('MISS');
+
+    const second = await app.inject({ method: 'GET', url: retention, headers: AUTH });
+    expect(second.statusCode).toBe(200);
+    expect(second.headers['x-cache']).toBe('HIT');
+    expect(runner.run).toHaveBeenCalledTimes(1);
+
+    clock += 61_000;
+    const third = await app.inject({ method: 'GET', url: retention, headers: AUTH });
+    expect(third.headers['x-cache']).toBe('MISS');
+    expect(runner.run).toHaveBeenCalledTimes(2);
+  });
+
   it('applies to unknown paths too, so a probe-like path cannot skip the check', async () => {
     const { app } = setup();
 
@@ -487,6 +615,15 @@ describe('toCount', () => {
     expect(toCount('1.5')).toBeNull();
     expect(toCount('-1')).toBeNull();
     expect(toCount('abc')).toBeNull();
+  });
+});
+
+describe('toDecimal', () => {
+  it('accepts finite decimal values and turns blank/invalid cells into null', () => {
+    expect(toDecimal('12.50')).toBe(12.5);
+    expect(toDecimal('0')).toBe(0);
+    expect(toDecimal('')).toBeNull();
+    expect(toDecimal('abc')).toBeNull();
   });
 });
 

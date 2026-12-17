@@ -1,4 +1,5 @@
-import { MAX_BATCH_EVENTS } from '@mel/event-contract';
+import { gzipSync } from 'node:zlib';
+import { MAX_BATCH_EVENTS, MAX_EVENT_BYTES } from '@mel/event-contract';
 import { describe, expect, it } from 'vitest';
 import { createIngestHandler } from '../src/handler.js';
 import { MAX_BATCH_BODY_BYTES } from '../src/limits.js';
@@ -257,6 +258,56 @@ describe('POST /v1/events/batch', () => {
     const res = await handler(apiEvent(json({ events }), { resource: BATCH }));
 
     expect(res.statusCode).toBe(503);
+  });
+});
+
+describe('Content-Encoding: gzip', () => {
+  it('decompresses gzip-encoded batch payloads sent by mobile clients', async () => {
+    const { handler, sink } = setup();
+    const events = [eventAt(0), eventAt(1)];
+    const compressed = gzipSync(Buffer.from(json({ events }), 'utf8')).toString('base64');
+
+    const res = await handler(
+      apiEvent(compressed, {
+        resource: BATCH,
+        isBase64Encoded: true,
+        headers: { 'Content-Encoding': 'gzip' },
+      }),
+    );
+
+    expect(res.statusCode).toBe(202);
+    expect(JSON.parse(res.body as string)).toEqual({ status: 'accepted', accepted: 2 });
+    expect(linesWritten(sink.writeRecords.mock.calls[0]?.[0] ?? [])).toHaveLength(2);
+  });
+
+  it('rejects corrupt gzip streams with 400 invalid_gzip', async () => {
+    const { handler, sink } = setup();
+    const res = await handler(
+      apiEvent(Buffer.from('not-gzip').toString('base64'), {
+        isBase64Encoded: true,
+        headers: { 'content-encoding': 'gzip' },
+      }),
+    );
+
+    expect(res.statusCode).toBe(400);
+    expect(JSON.parse(res.body as string)).toEqual({ error: 'invalid_gzip' });
+    expect(sink.writeRecords).not.toHaveBeenCalled();
+  });
+
+  it('rejects gzip bombs whose uncompressed payload exceeds the body limit with 413', async () => {
+    const { handler, sink } = setup();
+    // Highly compressible zeros: small on the wire, exceeds MAX_EVENT_BYTES once inflated.
+    const bomb = gzipSync(Buffer.alloc(MAX_EVENT_BYTES + 1024, 0x61)).toString('base64');
+
+    const res = await handler(
+      apiEvent(bomb, {
+        isBase64Encoded: true,
+        headers: { 'content-encoding': 'gzip' },
+      }),
+    );
+
+    expect(res.statusCode).toBe(413);
+    expect(sink.writeRecords).not.toHaveBeenCalled();
   });
 });
 

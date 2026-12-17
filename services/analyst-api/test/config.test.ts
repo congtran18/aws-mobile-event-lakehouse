@@ -83,4 +83,24 @@ describe('loadConfig', () => {
       /ANALYST_API_PREVIOUS_TOKEN/,
     );
   });
+
+  it('applies default cache TTLs and parses optional per-app scoped tokens', () => {
+    const config = loadConfig(base);
+    expect(config.CACHE_CURATED_TTL_MS).toBe(300_000);
+    expect(config.CACHE_LAKE_TTL_MS).toBe(30_000);
+
+    const appToken = 's'.repeat(40);
+    const withApps = loadConfig({
+      ...base,
+      ANALYST_API_APP_TOKENS: JSON.stringify({ ios_shop: appToken }),
+    });
+    expect(withApps.ANALYST_API_APP_TOKENS).toEqual({ ios_shop: appToken });
+
+    expect(() => loadConfig({ ...base, ANALYST_API_APP_TOKENS: '{not-json' })).toThrow(
+      /ANALYST_API_APP_TOKENS/,
+    );
+    expect(() =>
+      loadConfig({ ...base, ANALYST_API_APP_TOKENS: JSON.stringify({ ios_shop: 'short' }) }),
+    ).toThrow(/ANALYST_API_APP_TOKENS/);
+  });
 });

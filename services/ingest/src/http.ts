@@ -1,3 +1,4 @@
+import { gunzipSync } from 'node:zlib';
 import type { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 
 /** Route the REST API passes in `event.resource` for the batch endpoint. */
@@ -29,6 +30,49 @@ export function readBody(event: APIGatewayProxyEvent): Buffer | null {
   return event.isBase64Encoded
     ? Buffer.from(event.body, 'base64')
     : Buffer.from(event.body, 'utf8');
+}
+
+/** True when the client declares `Content-Encoding: gzip` (case-insensitive header keys). */
+export function isGzipRequest(event: APIGatewayProxyEvent): boolean {
+  const headers = event.headers;
+  if (!headers) return false;
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === 'content-encoding' && value !== undefined) {
+      return value.split(',').some((token) => token.trim().toLowerCase() === 'gzip');
+    }
+  }
+  return false;
+}
+
+export type BodyDecodeResult =
+  | { readonly ok: true; readonly buffer: Buffer }
+  | { readonly ok: false; readonly reason: 'too_large' | 'invalid_gzip'; readonly bytes: number };
+
+/**
+ * Enforces `maxBytes` on both compressed and uncompressed sizes so gzipped mobile
+ * batches save bandwidth without exposing Lambda to zip-bomb memory exhaustion.
+ */
+export function decodeBodyBytes(
+  body: Buffer,
+  gzipEncoded: boolean,
+  maxBytes: number,
+): BodyDecodeResult {
+  if (body.byteLength > maxBytes) {
+    return { ok: false, reason: 'too_large', bytes: body.byteLength };
+  }
+  if (!gzipEncoded) {
+    return { ok: true, buffer: body };
+  }
+  try {
+    const buffer = gunzipSync(body, { maxOutputLength: maxBytes });
+    return { ok: true, buffer };
+  } catch (error) {
+    const code = (error as { code?: string } | null)?.code;
+    if (code === 'ERR_BUFFER_TOO_LARGE' || code === 'ERR_MEMORY_LIMIT_EXCEEDED') {
+      return { ok: false, reason: 'too_large', bytes: maxBytes + 1 };
+    }
+    return { ok: false, reason: 'invalid_gzip', bytes: body.byteLength };
+  }
 }
 
 export type JsonParseResult =

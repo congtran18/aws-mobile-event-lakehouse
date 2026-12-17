@@ -54,3 +54,57 @@ models:
         tests: [not_null]
       - name: retained_users
         tests: [not_null]
+
+  - name: gold_daily_monetization
+    description: Daily Ad and IAP monetization metrics per app (UTC receive day).
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [app_id, day]
+    columns:
+      - name: app_id
+        tests: [not_null]
+      - name: day
+        tests: [not_null]
+      - name: ad_impressions
+        tests: [not_null]
+      - name: ad_clicks
+        tests: [not_null]
+      - name: ad_revenue_usd
+        tests: [not_null]
+      - name: iap_transactions
+        tests: [not_null]
+      - name: iap_revenue_usd
+        tests: [not_null]
+      - name: paying_users
+        tests: [not_null]
+      - name: total_revenue_usd
+        tests: [not_null]
+
+  - name: gold_version_health
+    description: Daily release health per app, platform, and app_version.
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [app_id, day, platform, app_version]
+    columns:
+      - name: app_id
+        tests: [not_null]
+      - name: day
+        tests: [not_null]
+      - name: platform
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [ios, android, web]
+      - name: app_version
+        tests: [not_null]
+      - name: active_users
+        tests: [not_null]
+      - name: sessions
+        tests: [not_null]
+      - name: total_events
+        tests: [not_null]
+      - name: error_events
+        tests: [not_null]
